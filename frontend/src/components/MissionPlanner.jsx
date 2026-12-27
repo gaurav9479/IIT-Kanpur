@@ -13,10 +13,11 @@ import 'leaflet/dist/leaflet.css';
 import L from 'leaflet';
 import {
   Send, MapPin, Trash2, CheckCircle2, AlertCircle,
-  ShieldAlert, Route, Loader2, Navigation
+  ShieldAlert, Route, Loader2, Navigation, Eye, EyeOff
 } from 'lucide-react';
 import axios from 'axios';
 import SharedAirspaceMap from './SharedAirspaceMap';
+import FlightClearButton from './FlightClearButton';
 import {
   CAMPUS_NODES,
   CAMPUS_EDGES,
@@ -94,6 +95,7 @@ const MissionPlanner = () => {
     catch { return ''; }
   });
   const [cancelling, setCancelling] = useState(null);
+  const [showFlights, setShowFlights] = useState(true);
   const { quota, quotaError, refreshQuota } = usePlannerQuota();
   const [source,       setSource]       = useState(null);
   const [destination,  setDestination]  = useState(null);
@@ -188,26 +190,28 @@ const MissionPlanner = () => {
     } catch (error) {
       setFeedback({ type: 'error', msg: `❌ Failed: ${error.response?.data?.message || error.message}` });
     } finally {
-      setIsDeploying(false);
       await refreshQuota();
+      setIsDeploying(false);
     }
   };
 
   const handleCancel = async (droneId) => {
+    if (cancelling || isDeploying) return;
     setCancelling(droneId);
+    setFeedback(null);
     try {
-      await axios.post(`${API_URL}/missions/planner-drones/${droneId}/cancel`);
-      setFeedback({ type: 'success', msg: 'Route cancelled. A drone slot is available again.' });
+      await axios.post(`${API_URL}/missions/planner-drones/${droneId}/cancel`, {}, { timeout: 15000 });
+      setFeedback({ type: 'success', msg: 'Flight cancelled. One slot is available again.' });
     } catch (error) {
-      setFeedback({ type: 'error', msg: error.response?.data?.message || 'Could not cancel this route.' });
+      setFeedback({ type: 'error', msg: error.response?.data?.message || 'Could not confirm cancellation. Check your active flights.' });
     } finally {
-      setCancelling(null);
       await refreshQuota();
+      setCancelling(null);
     }
   };
 
   const validName = /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,31}$/u.test(plannerName.trim());
-  const canDeploy = source && destination && validName && quota?.remaining > 0 && !quotaError && !isDeploying && !isPreviewing;
+  const canDeploy = source && destination && validName && quota?.remaining > 0 && !quotaError && !isDeploying && !isPreviewing && !cancelling;
   const pathPositions = routePath ? routePath?.map(p => [p.lat, p.lng]) : [];
 
   return (
@@ -233,7 +237,7 @@ const MissionPlanner = () => {
           <button onClick={() => { setClickMode(false); setSource(null); setDestination(null); setRoutePath(null); setRouteStats(null); setFeedback(null); }}
             className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white-soft hover:bg-navy-900 hover:text-white text-navy-900 font-black uppercase text-[10px] tracking-widest transition-all border border-navy-900/10 shadow-sm"
           >
-            <Trash2 size={14} /> Clear
+            <Trash2 size={14} /> Clear draft
           </button>
           <button disabled={!canDeploy} onClick={handleDeploy}
             className={`flex items-center gap-2 px-6 py-2 rounded-xl font-black uppercase text-[10px] tracking-widest transition-all shadow-xl ${
@@ -248,7 +252,7 @@ const MissionPlanner = () => {
       {/* Feedback / Instructions / Route Stats Banner (compact, flex-shrink-0) */}
       <div className="flex-shrink-0 space-y-1.5">
         {feedback && (
-          <div className={`px-4 py-1.5 rounded-xl text-xs font-bold flex items-center gap-2 ${
+          <div role="status" className={`px-4 py-1.5 rounded-xl text-xs font-bold flex items-center gap-2 ${
             feedback.type === 'success' ? 'bg-green-50 border border-green-300 text-green-800' : 'bg-red-50 border border-red-300 text-red-800'
           }`}>
             {feedback.type === 'success' ? <CheckCircle2 size={14} /> : <AlertCircle size={14} />}
@@ -288,7 +292,13 @@ const MissionPlanner = () => {
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row gap-4">
         {/* Center Map Area */}
         <div className="flex-1 h-full min-h-0 rounded-3xl overflow-hidden glass-card relative border border-navy-900/10 shadow-2xl">
-          <SharedAirspaceMap className="h-full w-full z-0" showCongestion showDrones>
+          <button type="button" onClick={() => setShowFlights(visible => !visible)}
+            title={showFlights ? 'Hide all drone markers and trails on this map. Flights keep running.' : 'Restore live drone markers and trails'}
+            className="absolute right-3 top-3 z-[1000] flex items-center gap-2 rounded-xl border border-navy-900/10 bg-white px-3 py-2 text-xs font-bold text-navy-900 shadow-md hover:bg-slate-100">
+            {showFlights ? <EyeOff size={15} /> : <Eye size={15} />}
+            {showFlights ? 'Hide flights' : 'Show flights'}
+          </button>
+          <SharedAirspaceMap className="h-full w-full z-0" showCongestion showDrones={showFlights}>
             {/* Map click handler for picking source/dest */}
             <MapClickHandler onClick={handleMapClick} />
 
@@ -463,6 +473,11 @@ const MissionPlanner = () => {
             <p role="status" className="text-sm font-bold text-navy-900">
               {quotaError || (quota ? `${quota.active} / ${quota.limit} active drones for your IP` : 'Checking available drone slots…')}
             </p>
+            <FlightClearButton
+              disabled={!quota?.active || !!quotaError || !!cancelling || isDeploying}
+              onCleared={() => setFeedback({ type: 'success', msg: 'Flights cleared. All five slots are available.' })}
+              className="flex w-full items-center justify-center gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-bold text-red-700 enabled:hover:bg-red-100 disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-50 disabled:text-slate-500"
+            />
             {quota?.remaining === 0 && <p className="text-xs text-amber-700">All five slots are in use. Wait for a route to finish or cancel one below.</p>}
             {quota?.drones.map(drone => (
               <div key={drone.droneId} className="flex items-center justify-between gap-2 border-t border-navy-900/10 pt-2">
@@ -470,7 +485,7 @@ const MissionPlanner = () => {
                   <p className="truncate text-xs font-bold" title={drone.droneId}>{drone.displayName}</p>
                   <p className="text-[10px] text-navy-600">{drone.droneId.slice(-8)}</p>
                 </div>
-                <button onClick={() => handleCancel(drone.droneId)} disabled={!!cancelling}
+                <button onClick={() => handleCancel(drone.droneId)} disabled={!!cancelling || isDeploying}
                   className="text-xs text-red-700 font-bold disabled:opacity-50">
                   {cancelling === drone.droneId ? 'Cancelling…' : 'Cancel route'}
                 </button>

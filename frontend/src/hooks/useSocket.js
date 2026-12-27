@@ -3,7 +3,7 @@
  * Connects to backend, emits "join_admin", and distributes all events to state.
  */
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { io } from 'socket.io-client';
 import axios from 'axios';
 import { SOCKET_URL, API_URL } from '../config/mapConfig';
@@ -11,7 +11,7 @@ import { SOCKET_URL, API_URL } from '../config/mapConfig';
 const MAX_ALERTS    = 20;
 const MAX_EVENT_LOG = 50;
 
-export function useSocket() {
+export function useSocket({ liveOnly = false } = {}) {
     const [drones,    setDrones]    = useState({}); // { droneId: telemetryPayload }
     const [alerts,    setAlerts]    = useState([]); // Last 20 safety alerts
     const [eventLog,  setEventLog]  = useState([]); // Last 50, newest first
@@ -187,5 +187,14 @@ export function useSocket() {
         };
     }, []);
 
-    return { drones, alerts, eventLog, gridData, warningDrones, connected };
+    // Seeded fleet records may still say "delivering" long after a demo ends.
+    // Show all planners' active flights, including the return leg ("delivered").
+    const visibleDrones = useMemo(() => {
+        if (!liveOnly) return drones;
+        return Object.fromEntries(Object.entries(drones).filter(([, drone]) =>
+            drone.plannerName && drone.status !== 'idle' && drone.status !== 'grounded'
+        ));
+    }, [drones, liveOnly]);
+
+    return { drones: visibleDrones, alerts, eventLog, gridData, warningDrones, connected };
 }

@@ -63,7 +63,7 @@ const DashboardOverview = ({ drones, alerts, gridData, warningDrones, connected,
 
 function App() {
   // All real-time state managed centrally in one hook
-  const { drones, alerts, eventLog, gridData, warningDrones, connected } = useSocket();
+  const { drones, alerts, eventLog, gridData, warningDrones, connected } = useSocket({ liveOnly: true });
   // Live airspace zones — shared between dashboard map and control page
   const { zones } = useZones();
   

@@ -42,6 +42,7 @@ export const LANE_COUNT = 10;
 // ─────────────────────────────────────────────────────────────
 // ─────────────────────────────────────────────────────────────
 const API_HOST = import.meta.env.VITE_API_HOST || (typeof window !== 'undefined' ? window.location.hostname : "localhost");
+const API_PORT = import.meta.env.VITE_API_PORT || '5001';
 
 // Auto-detect production environment (e.g. Railway, Render, or Vite prod mode)
 // Production endpoints serve over standard HTTPS (no port 5001)
@@ -50,12 +51,12 @@ const isProd = API_HOST.includes("railway.app") || API_HOST.includes("onrender.c
 export const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || 
     (isProd 
         ? `https://${API_HOST}` 
-        : `http://${API_HOST}:5001`);
+        : `http://${API_HOST}:${API_PORT}`);
 
 export const API_URL = import.meta.env.VITE_API_URL || 
     (isProd 
         ? `https://${API_HOST}/api/v1` 
-        : `http://${API_HOST}:5001/api/v1`);
+        : `http://${API_HOST}:${API_PORT}/api/v1`);
 
 // ─────────────────────────────────────────────────────────────
 // CAMPUS NODES — 64 nodes from notebook (cell 6 + Power_Station)

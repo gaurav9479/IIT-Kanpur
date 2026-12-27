@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import FlightClearButton from './FlightClearButton';
 import {
   LayoutDashboard,
   Plane,
@@ -10,7 +11,6 @@ import {
   ShieldAlert,
   Settings,
   RotateCcw,
-  LogOut,
   PlusCircle,
   ChevronRight,
   ChevronLeft,
@@ -177,25 +177,13 @@ const Sidebar = () => {
       {/* ── Bottom ── */}
       <div className={`h-px bg-navy-900/5 mb-4 ${isCollapsed ? 'mx-3' : 'mx-6'}`} />
       <div className={`pb-6 ${isCollapsed ? 'px-2 flex justify-center' : 'px-3'}`}>
-        <button 
-          onClick={() => {
-            localStorage.clear();
-            window.location.href = '/';
-          }}
-          title={isCollapsed ? "Terminate Session" : undefined}
+        <FlightClearButton terminate collapsed={isCollapsed}
           className={`
-            group flex items-center rounded-xl text-red-500/70 hover:text-red-600 hover:bg-red-50
+            flex items-center rounded-xl text-red-600 hover:bg-red-50 font-bold text-[11px] uppercase tracking-widest whitespace-nowrap
             transition-all duration-200 border border-transparent hover:border-red-200
             ${isCollapsed ? 'p-2.5 justify-center' : 'w-full gap-3 px-3 py-2.5'}
           `}
-        >
-          <LogOut size={16} strokeWidth={2} />
-          {!isCollapsed && (
-            <span className="font-bold text-[11px] uppercase tracking-widest whitespace-nowrap">
-              Terminate Session
-            </span>
-          )}
-        </button>
+        />
       </div>
     </aside>
   );

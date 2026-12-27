@@ -68,17 +68,11 @@ const MAX_TRAIL = 50; // keep last N positions on trail
 // ─────────────────────────────────────────────────────────────
 
 const Drone3DLayer = ({ externalDrones = {}, warningDrones = new Set() }) => {
-  const [drones3D, setDrones3D] = useState({}); // droneId → latest 3D state
+  // The parent owns flight membership. A local copy could keep cancelled markers alive.
+  const drones3D = externalDrones;
   const [trails,   setTrails]   = useState({}); // droneId → { points:[[lat,lng]], phase, status }
   const [predictions, setPredictions] = useState([]); // Array of predictive warnings
   const socketRef = useRef(null);
-
-  // Merge externalDrones on mount / prop change
-  useEffect(() => {
-    if (Object.keys(externalDrones).length > 0) {
-      setDrones3D(prev => ({ ...prev, ...externalDrones }));
-    }
-  }, [externalDrones]);
 
   // Socket listener for real-time 3D positions
   useEffect(() => {
@@ -92,8 +86,6 @@ const Drone3DLayer = ({ externalDrones = {}, warningDrones = new Set() }) => {
       const { droneId, lat, lng, phase, status } = data;
       if (!droneId || lat == null || lng == null) return;
 
-      setDrones3D(prev => ({ ...prev, [droneId]: { ...prev[droneId], ...data } }));
-
       // Append to trail — store phase with each segment so we can
       // split the polyline into orange (pickup) and green (delivery) sections
       setTrails(prev => {
@@ -101,27 +93,6 @@ const Drone3DLayer = ({ externalDrones = {}, warningDrones = new Set() }) => {
         const newPoints = [...existing.points, [lat, lng]].slice(-MAX_TRAIL);
         return { ...prev, [droneId]: { points: newPoints, phase: phase ?? existing.phase, status, heading: data.heading } };
       });
-    });
-
-    socket.on("drone_low_battery", (data) => {
-      setDrones3D(prev => ({
-        ...prev,
-        [data.droneId]: { ...(prev[data.droneId] ?? {}), ...data, status: "rerouting" },
-      }));
-    });
-
-    socket.on("drone_charging", (data) => {
-      setDrones3D(prev => ({
-        ...prev,
-        [data.droneId]: { ...(prev[data.droneId] ?? {}), ...data, status: "charging" },
-      }));
-    });
-
-    socket.on("drone_charging_done", (data) => {
-      setDrones3D(prev => ({
-        ...prev,
-        [data.droneId]: { ...(prev[data.droneId] ?? {}), batteryLevel: 100, status: "delivering" },
-      }));
     });
 
     socket.on("predictive_warning", (warning) => {
@@ -142,23 +113,19 @@ const Drone3DLayer = ({ externalDrones = {}, warningDrones = new Set() }) => {
 
     return () => {
       socket.off("drone_position_3d");
-      socket.off("drone_low_battery");
-      socket.off("drone_charging");
-      socket.off("drone_charging_done");
       socket.off("predictive_warning");
       socket.disconnect();
       clearInterval(cleanupInterval);
     };
   }, []);
 
-  // "delivered" includes the return flight. Keep showing it until landing.
-  const droneList = Object.values(drones3D).filter(drone =>
-    !drone.plannerName || !['idle', 'grounded'].includes(drone.status));
+  const droneList = Object.values(drones3D);
 
   return (
     <>
       {/* 1. Render Conflict Zone Markers */}
       {predictions.map((warning, idx) => {
+        if (!drones3D[warning.drone1] || !drones3D[warning.drone2]) return null;
         let color = '#eab308';
         if (warning.type === 'MODERATE') color = '#f97316';
         if (warning.type === 'CRITICAL') color = '#ef4444';

@@ -1,5 +1,4 @@
-import dotenv from "dotenv";
-dotenv.config();
+import "dotenv/config";
 
 import express from "express";
 import cors from "cors";
@@ -34,8 +33,11 @@ const proxyHops = Number(process.env.TRUST_PROXY_HOPS || 0);
 if (!Number.isInteger(proxyHops) || proxyHops < 0) throw new Error("Invalid TRUST_PROXY_HOPS");
 app.set("trust proxy", proxyHops);
 const httpServer = createServer(app);
+const PORT = process.env.PORT || 5001;
+let ready = false;
 
 const io = new Server(httpServer, {
+  allowRequest: (_req, accept) => accept(null, ready),
   cors: {
     origin: "*", 
     methods: ["GET", "POST"],
@@ -43,6 +45,10 @@ const io = new Server(httpServer, {
 });
 
 app.use(correlationIdMiddleware);
+app.use((_req, res, next) => {
+  if (!ready) return res.status(503).json({ message: "SkyTrace is starting" });
+  next();
+});
 
 app.use(
   cors({
@@ -123,22 +129,29 @@ io.on("connection", (socket) => {
   });
 });
 
-// ✅ CONNECT DB + SERVICES
-connectDB().then(async () => {
-  await recoverPlannerMissions();
-  // Initialise zone service first — safety + navigation depend on its cache
-  await zoneService.init(io);
-  collisionService.startMonitoring();
-  collision3D.startMonitoring3D();
-  httpServer.listen(PORT, "0.0.0.0", () => {
-    console.log(`Drone Delivery API listening on port ${PORT}`);
-  });
-}).catch(error => {
-  logger.error(`Service initialization failed: ${error.message}`);
+// Claim the port before recovery so a duplicate start cannot reset active flights.
+httpServer.on("error", error => {
+  if (error.code === "EADDRINUSE") {
+    console.error(`Port ${PORT} is already in use. Run only one backend. To change ports, match backend/.env PORT with frontend/.env.development.local VITE_API_PORT.`);
+  } else {
+    console.error("HTTP server failed", error.message);
+  }
   process.exit(1);
 });
 
-// ✅ IMPORTANT FIX: LISTEN ON 0.0.0.0
-const PORT = process.env.PORT || 5001;
+httpServer.listen(PORT, "0.0.0.0", async () => {
+  try {
+    await connectDB();
+    await recoverPlannerMissions();
+    await zoneService.init(io);
+    collisionService.startMonitoring();
+    collision3D.startMonitoring3D();
+    ready = true;
+    console.log(`Drone Delivery API listening on port ${PORT}`);
+  } catch (error) {
+    logger.error(`Service initialization failed: ${error.message}`);
+    process.exit(1);
+  }
+});
 
 export { io };

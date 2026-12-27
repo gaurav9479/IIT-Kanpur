@@ -79,7 +79,7 @@ export default function SharedAirspaceMap({
   children,
 }) {
   const { zones } = useZones();
-  const { drones } = useSocket();
+  const { drones } = useSocket({ liveOnly: true });
 
   return (
     <div className={`relative ${className}`}>

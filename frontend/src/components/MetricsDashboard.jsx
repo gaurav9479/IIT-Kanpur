@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { motion, animate } from 'framer-motion';
+import { motion as Motion, animate } from 'framer-motion';
 import { TrendingUp, Package, Zap, Battery, Activity } from 'lucide-react';
 
 const CountUp = ({ value, suffix = "" }) => {
@@ -24,9 +24,10 @@ const CountUp = ({ value, suffix = "" }) => {
   return <span>{formatted}{suffix}</span>;
 };
 
-const MetricCard = ({ title, value, suffix, icon: Icon, delay, breakdown }) => {
+const MetricCard = ({ title, value, suffix, icon, delay, breakdown }) => {
+  const Icon = icon;
   return (
-    <motion.div
+    <Motion.div
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.6, delay }}
@@ -50,7 +51,7 @@ const MetricCard = ({ title, value, suffix, icon: Icon, delay, breakdown }) => {
           <span className="text-xl font-black text-navy-900/30 tracking-widest ml-1">{suffix}</span>
         </div>
       </div>
-    </motion.div>
+    </Motion.div>
   );
 };
 
@@ -72,11 +73,10 @@ const MetricsDashboard = ({ drones }) => {
       ? (droneList.reduce((sum, d) => sum + (d.batteryLevel || 100), 0) / totalDrones).toFixed(1)
       : "0.0";
 
-  // Simple loading state if no drones
-  if (!drones || totalDrones === 0) {
+  if (totalDrones === 0) {
     return (
       <div className="w-full flex justify-center py-6">
-         <span className="text-xs font-bold text-navy-600 animate-pulse tracking-widest uppercase">Initializing Fleet Metrics...</span>
+         <span className="text-sm font-semibold text-navy-600">No active flights. Start a route in Mission Planner.</span>
       </div>
     );
   }
