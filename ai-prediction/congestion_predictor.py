@@ -27,37 +27,40 @@ def predict_congestion(
     distance_km, temperature, visibility_km, day_of_week,
     battery_level, drone_speed_kmh=40.0, hub_distance_km=1.0,
 ):
-    model = _load_model()
-
-    is_peak_hour = 1 if hour in PEAK_HOURS else 0
-    is_weekday   = 1 if day_of_week < 5 else 0
-
-    features = pd.DataFrame([{
+    return predict_congestion_batch([{
         "lane_id": lane_id, "hour": hour, "num_drones": num_drones,
         "payload_kg": payload_kg, "wind_speed": wind_speed,
         "distance_km": distance_km, "temperature": temperature,
         "visibility_km": visibility_km, "day_of_week": day_of_week,
         "battery_level": battery_level, "drone_speed_kmh": drone_speed_kmh,
         "hub_distance_km": hub_distance_km,
-        "is_peak_hour": is_peak_hour, "is_weekday": is_weekday,
-    }])
+    }])[0]
 
-    prediction      = model.predict(features)[0]
-    probabilities   = model.predict_proba(features)[0]
-    congestion_prob = float(probabilities[1])
 
-    if congestion_prob >= CONGESTION_THRESHOLD:
-        level = "high"
-    elif congestion_prob >= 0.3:
-        level = "medium"
-    else:
-        level = "low"
+def predict_congestion_batch(rows):
+    """Return one result per input row, in order, with one forest traversal."""
+    if not rows:
+        return []
 
-    return {
-        "is_congested":     bool(prediction),
-        "confidence":       round(congestion_prob, 3),
-        "congestion_level": level,
-    }
+    model = _load_model()
+    features = pd.DataFrame(rows)
+    features["is_peak_hour"] = features["hour"].isin(PEAK_HOURS).astype(int)
+    features["is_weekday"] = (features["day_of_week"] < 5).astype(int)
+    probabilities = model.predict_proba(features[model.feature_names_in_])
+
+    predictions = model.classes_[probabilities.argmax(axis=1)]
+    results = []
+    for prediction, probability in zip(predictions, probabilities[:, 1]):
+        level = "high" if probability >= CONGESTION_THRESHOLD else (
+            "medium" if probability >= 0.3 else "low"
+        )
+        results.append({
+            "is_congested": bool(prediction),
+            "confidence": round(float(probability), 3),
+            "congestion_level": level,
+        })
+    return results
+
 
 if __name__ == "__main__":
     r = predict_congestion(

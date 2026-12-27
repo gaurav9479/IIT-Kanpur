@@ -17,7 +17,7 @@ from config import (
     NUM_LANES, MAX_DRONES_PER_LANE, MAX_DRONES,
     BATTERY_LOW, HUBS, API_HOST, API_PORT, PEAK_HOURS,
 )
-from congestion_predictor import predict_congestion
+from congestion_predictor import predict_congestion, predict_congestion_batch
 from eta_predictor import predict_eta
 
 # ── Load Battery Drain ML Model ──────────────────────────────
@@ -130,16 +130,8 @@ def congestion_batch_endpoint(req_list: list[CongestionInput]):
     COUNTER["congestion"] += len(req_list)
     results = []
     try:
-        for req in req_list:
-            res = predict_congestion(
-                lane_id=req.lane_id, hour=req.hour,
-                num_drones=req.num_drones, payload_kg=req.payload_kg,
-                wind_speed=req.wind_speed, distance_km=req.distance_km,
-                temperature=req.temperature, visibility_km=req.visibility_km,
-                day_of_week=req.day_of_week, battery_level=req.battery_level,
-                drone_speed_kmh=req.drone_speed_kmh,
-                hub_distance_km=req.hub_distance_km,
-            )
+        predictions = predict_congestion_batch([req.model_dump() for req in req_list])
+        for req, res in zip(req_list, predictions):
             results.append({
                 "lane_id": req.lane_id,
                 "congestionLevel": res["congestion_level"],
@@ -218,11 +210,11 @@ def battery_endpoint(req: BatteryInput):
 def lanes_status():
     now = datetime.now()
     rng = np.random.default_rng(int(time.time()) // 30)
-    lanes = []
+    inputs = []
     for lane_id in range(1, NUM_LANES + 1):
         num_drones = int(rng.integers(0, MAX_DRONES_PER_LANE + 1))
         wind_speed = float(np.clip(rng.exponential(8.0), 0, 35))
-        result = predict_congestion(
+        inputs.append(CongestionInput(
             lane_id=lane_id, hour=now.hour,
             num_drones=num_drones,
             payload_kg=float(rng.uniform(0.1, 5.0)),
@@ -231,14 +223,12 @@ def lanes_status():
             visibility_km=float(rng.uniform(2, 10)),
             day_of_week=now.weekday(),
             battery_level=float(rng.uniform(20, 100)),
-        )
-        lanes.append({
-            "lane_id":          lane_id,
-            "num_drones":       num_drones,
-            "congestion_level": result["congestion_level"],
-            "is_congested":     result["is_congested"],
-            "confidence":       result["confidence"],
-        })
+        ))
+    predictions = predict_congestion_batch([lane.model_dump() for lane in inputs])
+    lanes = [
+        {"lane_id": lane.lane_id, "num_drones": lane.num_drones, **prediction}
+        for lane, prediction in zip(inputs, predictions)
+    ]
     levels = [l["congestion_level"] for l in lanes]
     return {
         "timestamp": now.isoformat(),

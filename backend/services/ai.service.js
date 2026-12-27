@@ -1,4 +1,5 @@
 import axios from "axios";
+import { ALTITUDE_LANES } from "../config/safety.config.js";
 import logger from "../utils/logger.js";
 
 // A failed prediction must not leave a dispatch holding a quota slot forever.
@@ -6,7 +7,13 @@ const aiClient = axios.create({ timeout: 10000 });
 
 const AI_URL = process.env.AI_MODULE_URL || process.env.AI_SERVICE_URL || "http://localhost:8000";
 
+const LANE_REFRESH_MS = 5000;
+
 class AIService {
+    #laneStatus = null;
+    #laneRequest = null;
+    #nextLaneRefresh = 0;
+
     /**
      * Predicts congestion for a specific lane.
      */
@@ -67,18 +74,44 @@ class AIService {
         }
     }
 
-    /**
-     * Gets status for all lanes.
-     */
-    async getLanesStatus() {
-        try {
-            const response = await aiClient.get(`${AI_URL}/lanes/status`);
-            return response.data;
-        } catch (error) {
-            logger.error(`[AI-SERVICE] Lanes status fetch failed: ${error.message}`);
-            return null;
-        }
+    // Share one request per process with the dashboard. Reserve the window
+    // before fetching so even a failed request won't trigger a retry per drone.
+    getLanesStatus() {
+        if (this.#laneRequest) return this.#laneRequest;
+        const now = Date.now();
+        if (now < this.#nextLaneRefresh) return Promise.resolve(this.#laneStatus);
+
+        this.#nextLaneRefresh = now + LANE_REFRESH_MS;
+        this.#laneStatus = null;
+        this.#laneRequest = aiClient.get(`${AI_URL}/lanes/status`, { timeout: LANE_REFRESH_MS })
+            .then(({ data }) => {
+                if (!Array.isArray(data?.lanes)) throw new Error("Missing lanes");
+                this.#laneStatus = data;
+                return data;
+            })
+            .catch(error => {
+                logger.error(`[AI-SERVICE] Lanes status fetch failed: ${error.message}`);
+                return null;
+            })
+            .finally(() => { this.#laneRequest = null; });
+        return this.#laneRequest;
     }
+
+    // Telemetry never waits for Python. Consume the new snapshot on a later tick.
+    currentLaneSnapshot() {
+        if (!this.#laneRequest && Date.now() >= this.#nextLaneRefresh) {
+            void this.getLanesStatus();
+        }
+        return this.#laneStatus;
+    }
+
+    laneAtAltitude(snapshot, altitude) {
+        const lane = ALTITUDE_LANES.find(l => Math.abs(l.altitude - altitude) < 10);
+        if (!lane) return null;
+        const id = Number(lane.id.slice(1));
+        return snapshot?.lanes.find(l => l.lane_id === id || l.lane_id === lane.id) ?? null;
+    }
+
     /**
      * Predict battery drain using the RandomForest ML model (battery_model.pkl).
      * Falls back to ETA-based estimate if model is unavailable.

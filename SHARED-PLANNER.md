@@ -36,6 +36,19 @@ Example dispatch body:
 }
 ```
 
+## Fleet congestion
+
+The planner, telemetry grid alerts and dashboard share one lane snapshot per
+backend process. The first reader starts a refresh, at most once every five
+seconds. No background timer runs when there are no readers. Flight ticks
+continue during a refresh or outage and skip expired predictions. Each flight
+considers a new snapshot only once.
+
+Python computes all ten lanes in one Random Forest batch. The lane inputs in
+`/lanes/status` are simulated. The grid density alert still uses the observed
+cell count. Explicit what-if predictions, ETA and battery requests use their
+own inputs and are separate from the shared snapshot.
+
 ## Deployment
 
 Use the `.env.example` files as configuration references. For separate frontend
@@ -70,7 +83,11 @@ Run `npm test` in `backend` using a Node version supporting module mocks
 Backend tests use an in-memory Mongo-like double and mocked dependencies;
 they do not connect to your Atlas database. They cover concurrent quota claims,
 25 independent dispatches, duplicate names, lifecycle cleanup, ownership,
-restart recovery, timer failures, and cancellation while charging.
+restart recovery, timer failures, cancellation while charging and 100 flights
+sharing a delayed or failed congestion request.
+
+Run `python -m unittest test_congestion` in `ai-prediction` with the Python
+dependencies installed to check batch inference and response compatibility.
 
 Before AWS launch, verify the complete flow against a disposable MongoDB
 database and the Python AI service, then load-test the intended global fleet.

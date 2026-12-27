@@ -23,7 +23,7 @@ class TelemetryService {
 
     // Update Grid Occupancy for Conflict Resolution
     const gridPos = mapService.getGridCoords(telemetryData.location.lat, telemetryData.location.lng);
-    gridOccupancyService.updateDroneLocation(telemetryData.droneId, gridPos.row, gridPos.col);
+    gridOccupancyService.updateDroneLocation(telemetryData.droneId, gridPos.row, gridPos.col, telemetryData.altitude);
 
     // Broadcast Grid Congestion for Map Overlay
     io.emit("grid_update", gridOccupancyService.getCongestionData());

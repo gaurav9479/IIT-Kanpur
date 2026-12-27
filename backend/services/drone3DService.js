@@ -12,7 +12,6 @@ import aiService from "./ai.service.js";
 import safetyService from "./safety.service.js";
 import collisionService from "./collision.service.js";
 import { droneStateMap } from "./predictiveCollision.js";
-import { ALTITUDE_LANES } from "../config/safety.config.js";
 
 // ─────────────────────────────────────────────────────────────
 // CONSTANTS
@@ -246,28 +245,22 @@ async function startDrone3D(droneId, path3D, speedMps = DEFAULT_SPEED_MPS, onCom
     io.to("admin_dashboard").emit("drone_position_3d", state);
     io.to(`drone_${droneId}`).emit("drone_position_3d", state);
     
-    // 🧠 INTELLIGENT ALTITUDE ADJUSTMENT (Congestion Avoidance)
-    if (Math.floor(elapsedSec) % 5 === 0 && Math.floor(elapsedSec) > 0) {
-        try {
-            const laneStatus = await aiService.getLanesStatus();
-            if (flight.cancelled) return;
-            if (laneStatus?.lanes) {
-                // Find current lane by matching altitude from config
-                const currentLaneDef = ALTITUDE_LANES.find(l => Math.abs(l.altitude - pos.alt) < 10);
-                if (currentLaneDef) {
-                    const status = laneStatus.lanes.find(ls => ls.lane_id === parseInt(currentLaneDef.id.replace('L','')) || ls.lane_id === currentLaneDef.id);
-                    if (status?.congestion_level === 'high') {
-                        const newLayer = altitudeManager.escalateLayer(droneId);
-                        if (newLayer) {
-                            for (let i = pos.segmentIndex + 1; i < normPath.length; i++) normPath[i].alt = newLayer;
-                            if (shouldAlert(droneId, "REROUTE")) {
-                                io.emit("event_log", { message: `🚀 TRAFFIC: ${droneId} switched to ${newLayer}m to avoid congestion`, type: "info" });
-                            }
-                        }
-                    }
-                }
+    // At most one altitude decision per flight per fleet snapshot.
+    if (elapsedSec >= 5) {
+      const snapshot = aiService.currentLaneSnapshot();
+      if (snapshot && snapshot !== flight.lastLaneSnapshot) {
+        flight.lastLaneSnapshot = snapshot;
+        const lane = aiService.laneAtAltitude(snapshot, pos.alt);
+        if (lane?.congestion_level === "high") {
+          const newLayer = altitudeManager.escalateLayer(droneId);
+          if (newLayer) {
+            for (let i = pos.segmentIndex + 1; i < normPath.length; i++) normPath[i].alt = newLayer;
+            if (shouldAlert(droneId, "REROUTE")) {
+              io.emit("event_log", { message: `🚀 TRAFFIC: ${droneId} switched to ${newLayer}m to avoid congestion`, type: "info" });
             }
-        } catch (_) {}
+          }
+        }
+      }
     }
 
     // 🛡️ SAFETY CHECKS
