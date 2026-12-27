@@ -82,6 +82,7 @@ const Drone3DLayer = ({ externalDrones = {}, warningDrones = new Set() }) => {
     });
     socketRef.current = socket;
 
+    socket.on("connect", () => socket.emit("join_admin"));
     socket.on("drone_position_3d", (data) => {
       const { droneId, lat, lng, phase, status } = data;
       if (!droneId || lat == null || lng == null) return;
@@ -138,7 +139,9 @@ const Drone3DLayer = ({ externalDrones = {}, warningDrones = new Set() }) => {
               pathOptions={{ color, fillColor: color, fillOpacity: 0.2, weight: 2 }}
             >
               <Tooltip direction="top" offset={[0, -10]} permanent>
-                <div style={{ fontSize: '10px', fontWeight: 'bold' }}>T - {warning.timeToConflict}s</div>
+                <div style={{ fontSize: '10px', fontWeight: 'bold' }}>
+                  {warning.resolutionAction === 'ALTITUDE' ? 'Altitude adjustment' : 'Conflict hold'}
+                </div>
               </Tooltip>
             </CircleMarker>
             
@@ -170,6 +173,8 @@ const Drone3DLayer = ({ externalDrones = {}, warningDrones = new Set() }) => {
         if (!lat || !lng) return null;
 
         const isWarning  = warningDrones.has(droneId);
+        const target = phase === "Adjusting altitude" && Number.isFinite(drone.targetAltitude)
+          ? drone.targetAltitude : null;
         const altColor   = getAltColor(alt);
         const trailInfo  = trails[droneId];
         const trailColor = getTrailColor(trailInfo?.phase ?? phase, status);
@@ -193,7 +198,7 @@ const Drone3DLayer = ({ externalDrones = {}, warningDrones = new Set() }) => {
             {/* Drone marker — coloured by permissible altitude layer */}
             <Marker
               position={[lat, lng]}
-              icon={createDroneIcon3D(drone.plannerName ? droneId.slice(-8) : droneId, alt, status, isWarning)}
+              icon={createDroneIcon3D(drone.plannerName ? droneId.slice(-8) : droneId, alt, status, isWarning, target)}
               zIndexOffset={isWarning ? 1000 : 0}
             >
               <Tooltip direction="top" offset={[0, -18]} permanent={false} sticky>
@@ -215,7 +220,9 @@ const Drone3DLayer = ({ externalDrones = {}, warningDrones = new Set() }) => {
                     <tbody>
                       <tr>
                         <td style={{ color: "#64748b", paddingRight: 8 }}>Altitude</td>
-                        <td style={{ fontWeight: 700, color: altColor, textAlign: "right" }}>{Math.round(alt)}m</td>
+                        <td style={{ fontWeight: 700, color: altColor, textAlign: "right" }}>
+                          {Math.round(alt)}m{target !== null && ` → ${target}m`}
+                        </td>
                       </tr>
                       <tr>
                         <td style={{ color: "#64748b" }}>Speed</td>
@@ -251,7 +258,7 @@ export default Drone3DLayer;
 // ─────────────────────────────────────────────────────────────
 // ICON FACTORY
 // ─────────────────────────────────────────────────────────────
-function createDroneIcon3D(droneId, alt, status, isWarning) {
+function createDroneIcon3D(droneId, alt, status, isWarning, target) {
   const color   = isWarning ? "#ef4444" : getStatusColor(status, alt);
   const isIdle       = status === "idle" || status === "delivered";
   const isCharging   = status === "charging";
@@ -273,7 +280,9 @@ function createDroneIcon3D(droneId, alt, status, isWarning) {
     ? `<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="white" stroke="none"><path d="M3 9.5L12 3l9 6.5V20a1 1 0 01-1 1H4a1 1 0 01-1-1V9.5z"/></svg>`
     : `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20M2 12h20M5 5l14 14M19 5L5 19"/></svg>`;
 
-  const labelText = isCharging
+  const labelText = target !== null && target !== Math.round(alt)
+    ? `${droneId} (${Math.round(alt)}m → ${target}m)`
+    : isCharging
     ? `⚡ ${droneId}`
     : isRerouting
     ? `↗ ${droneId}`

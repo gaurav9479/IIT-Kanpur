@@ -62,7 +62,7 @@ export function useSocket({ liveOnly = false } = {}) {
                     res.data.data.forEach(d => {
                         droneMap[d.droneId] = {
                             ...d, lat: d.location?.lat, lng: d.location?.lng,
-                            alt: ['idle', 'grounded'].includes(d.status) ? 0 : d.operatingAltitude,
+                            alt: ['idle', 'grounded'].includes(d.status) ? 0 : (d.altitude ?? d.operatingAltitude),
                         };
                     });
                     setDrones(prev => {
@@ -87,7 +87,7 @@ export function useSocket({ liveOnly = false } = {}) {
             setDrones(prev => ({ ...prev, [data.droneId]: {
                 ...prev[data.droneId], ...data,
                 lat: data.location?.lat, lng: data.location?.lng,
-                alt: ['idle', 'grounded'].includes(data.status) ? 0 : data.operatingAltitude,
+                alt: ['idle', 'grounded'].includes(data.status) ? 0 : (data.altitude ?? data.operatingAltitude),
             } }));
         });
         socket.on('planner_quota_changed', () => window.dispatchEvent(new Event('planner-quota-changed')));
