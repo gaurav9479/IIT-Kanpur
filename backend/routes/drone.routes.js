@@ -8,6 +8,7 @@ import {
 } from "../controllers/drone.controller.js";
 
 import validate from "../middleware/validate.js";
+import { protectPlannerDrone } from "../middleware/plannerControls.js";
 import { droneSchema } from "../utils/validationSchemas.js";
 // import { protect, restrictTo } from "../middleware/auth.js";
 
@@ -21,9 +22,9 @@ router.route("/")
 
 router.route("/:id")
   .get(getDroneById)
-  .patch(updateDrone)
-  .delete(deleteDrone);
+  .patch(protectPlannerDrone, updateDrone)
+  .delete(protectPlannerDrone, deleteDrone);
 
-router.patch("/:id/status", updateDrone);
+router.patch("/:id/status", protectPlannerDrone, updateDrone);
 
 export default router;

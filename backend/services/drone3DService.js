@@ -138,15 +138,19 @@ function buildDroneState3D(droneId, pos, speed, missionState, battery, status = 
 // ─────────────────────────────────────────────────────────────
 // CHARGING
 // ─────────────────────────────────────────────────────────────
-function startChargingCycle(droneId, batteryAtArrival) {
-  return new Promise((resolve) => {
+function startChargingCycle(droneId, batteryAtArrival, labels) {
+  return new Promise((resolve, reject) => {
+    const charging = { cancelled: false, pending: null, cancel: () => resolve(null) };
     let battery = batteryAtArrival;
     let elapsed = 0;
     const totalTime = CHARGE_DURATION_S;
-    const chargeTicker = setInterval(async () => {
+    const chargeTicker = setInterval(() => {
+      if (charging.pending || charging.cancelled) return;
+      charging.pending = (async () => {
       elapsed += 1;
       battery = Math.min(100, batteryAtArrival + elapsed * CHARGE_RATE_PER_S);
       const state = {
+        ...labels,
         droneId, lat: POWER_STATION.lat, lng: POWER_STATION.lng, alt: POWER_STATION.alt,
         speed: 0, heading: 0, status: "charging", batteryLevel: +battery.toFixed(1), timestamp: Date.now(),
       };
@@ -159,9 +163,17 @@ function startChargingCycle(droneId, batteryAtArrival) {
       await Drone.updateOne({ droneId }, { status: "charging", batteryLevel: +battery.toFixed(1) });
       if (elapsed >= totalTime) {
         clearInterval(chargeTicker);
+        activeMissions.delete(droneId);
         resolve(100);
       }
+      })().catch(error => {
+        clearInterval(chargeTicker);
+        activeMissions.delete(droneId);
+        reject(error);
+      }).finally(() => { charging.pending = null; });
     }, TICK_MS);
+    charging.ticker = chargeTicker;
+    activeMissions.set(droneId, charging);
   });
 }
 
@@ -176,13 +188,15 @@ function buildDetourToPowerStation(currentPos, safeAlt = 80) {
 // ─────────────────────────────────────────────────────────────
 // MAIN
 // ─────────────────────────────────────────────────────────────
-async function startDrone3D(droneId, path3D, speedMps = DEFAULT_SPEED_MPS, onComplete = null, initialBattery = 100, payload = 1.0, drainMultiplier = 1.0) {
+async function startDrone3D(droneId, path3D, speedMps = DEFAULT_SPEED_MPS, onComplete = null, initialBattery = 100, payload = 1.0, drainMultiplier = 1.0, onError = null, chargingDetour = false) {
   if (activeMissions.has(droneId)) stopDrone3D(droneId);
+  const flight = { cancelled: false, pending: null, lastState: null };
+  activeMissions.set(droneId, flight);
   const drone = await Drone.findOne({ droneId });
+  const labels = { plannerName: drone?.plannerName, displayName: drone?.displayName };
   const assignedAlt = drone?.operatingAltitude || altitudeManager.assignLayer(droneId);
-  const normPath = path3D.map(wp => ({ lat: wp.lat, lng: wp.lng, alt: wp.alt ?? wp.z ?? assignedAlt }));
+  const normPath = path3D.map(wp => ({ lat: wp.lat, lng: wp.lng, alt: wp.alt ?? wp.z ?? assignedAlt, phase: wp.phase }));
   const pathLenM = totalPathLength(normPath);
-  const startTime = Date.now();
   let elapsedMetres = 0;
   let battery = initialBattery;
   let divertedToCharge = false;
@@ -192,10 +206,15 @@ async function startDrone3D(droneId, path3D, speedMps = DEFAULT_SPEED_MPS, onCom
     const ml = await aiService.predictBatteryDrain({ distance: pathLenM/1000, batteryLevel: battery, payload, windSpeed: 5.0, droneSpeed: speedMps*3.6 });
     if (ml?.drainPerKm) drainPerM = (ml.drainPerKm / 1000) * drainMultiplier;
   } catch (_) {}
+  if (flight.cancelled) return;
 
-  const ticker = setInterval(async () => {
-    const elapsedSec = (Date.now() - startTime) / 1000;
-    const newElapsedM = elapsedSec * speedMps;
+  const startTime = Date.now();
+  let lastTick = startTime;
+  const tick = async () => {
+    const now = Date.now();
+    const elapsedSec = (now - startTime) / 1000;
+    const newElapsedM = elapsedMetres + ((now - lastTick) / 1000) * speedMps;
+    lastTick = now;
     const deltaM = newElapsedM - elapsedMetres;
     elapsedMetres = newElapsedM;
     const pos = interpolate3DPath(normPath, elapsedMetres);
@@ -208,6 +227,7 @@ async function startDrone3D(droneId, path3D, speedMps = DEFAULT_SPEED_MPS, onCom
       if (clearance.status === "HOLDING") {
         elapsedMetres -= deltaM; // Hover
         const state = buildDroneState3D(droneId, pos, 0, { totalMetres: pathLenM }, battery, "hovering", "queue");
+        Object.assign(state, labels);
         droneStateMap.set(droneId, state);
         io.to("admin_dashboard").emit("drone_position_3d", state);
         io.to(`drone_${droneId}`).emit("drone_position_3d", state);
@@ -219,6 +239,7 @@ async function startDrone3D(droneId, path3D, speedMps = DEFAULT_SPEED_MPS, onCom
     battery = Math.max(0, battery - deltaM * drainPerM);
     const status = getFriendlyStatus(pos.phase);
     const state = buildDroneState3D(droneId, pos, speedMps, { totalMetres: pathLenM }, battery, status, pos.phase);
+    Object.assign(state, labels);
 
     droneStateMap.set(droneId, state);
 
@@ -229,6 +250,7 @@ async function startDrone3D(droneId, path3D, speedMps = DEFAULT_SPEED_MPS, onCom
     if (Math.floor(elapsedSec) % 5 === 0 && Math.floor(elapsedSec) > 0) {
         try {
             const laneStatus = await aiService.getLanesStatus();
+            if (flight.cancelled) return;
             if (laneStatus?.lanes) {
                 // Find current lane by matching altitude from config
                 const currentLaneDef = ALTITUDE_LANES.find(l => Math.abs(l.altitude - pos.alt) < 10);
@@ -265,37 +287,60 @@ async function startDrone3D(droneId, path3D, speedMps = DEFAULT_SPEED_MPS, onCom
       }
     }
 
-    activeMissions.get(droneId).lastState = state;
+    if (flight.cancelled) return;
+    flight.lastState = state;
     await Drone.updateOne({ droneId }, { location: { lat: state.lat, lng: state.lng }, altitude: state.alt, batteryLevel: state.batteryLevel, status });
+    if (flight.cancelled) return;
 
-    if (!divertedToCharge && battery < BATTERY_LOW_THRESHOLD) {
+    if (!chargingDetour && !divertedToCharge && battery < BATTERY_LOW_THRESHOLD && pos.remainingMetres > 0) {
       divertedToCharge = true;
       clearInterval(ticker);
       const detour = buildDetourToPowerStation(pos, assignedAlt);
       await startDrone3D(droneId, detour, speedMps, async () => {
-        const full = await startChargingCycle(droneId, battery);
-        startDrone3D(droneId, normPath, speedMps, onComplete, full);
-      }, battery);
+        const full = await startChargingCycle(droneId, battery, labels);
+        if (full === null) return; // Cancelled while charging.
+        const remainingPath = [{ ...POWER_STATION, alt: assignedAlt }, ...normPath.slice(pos.segmentIndex + 1)];
+        await startDrone3D(droneId, remainingPath, speedMps, onComplete, full, payload, drainMultiplier, onError);
+      }, battery, payload, drainMultiplier, onError, true);
       return;
     }
 
     if (pos.remainingMetres <= 0) {
       clearInterval(ticker);
-      activeMissions.delete(droneId);
       droneStateMap.delete(droneId);
       altitudeManager.releaseLayer(droneId);
-      await Drone.updateOne({ droneId }, { status: "idle", altitude: 0 });
-      if (onComplete) onComplete(droneId);
+      await collisionService.completeLanding(droneId);
+      if (flight.cancelled) return;
+      if (onComplete) await onComplete(droneId);
+      if (activeMissions.get(droneId) === flight) activeMissions.delete(droneId);
     }
-  }, TICK_MS);
+  };
 
-  activeMissions.set(droneId, { ticker, lastState: null });
+  const ticker = setInterval(() => {
+    if (flight.pending || flight.cancelled) return;
+    flight.pending = tick().catch(async error => {
+      stopDrone3D(droneId);
+      collisionService.releaseDroneQueues(droneId);
+      logger.error(`[3D] ${droneId} stopped: ${error.message}`);
+      if (onError) await onError(droneId);
+    }).catch(error => logger.error(`[3D] Failed to record stopped mission: ${error.message}`))
+      .finally(() => { flight.pending = null; });
+  }, TICK_MS);
+  flight.ticker = ticker;
 }
 
 function stopDrone3D(droneId) {
   const m = activeMissions.get(droneId);
-  if (m) { clearInterval(m.ticker); activeMissions.delete(droneId); altitudeManager.releaseLayer(droneId); return true; }
-  return false;
+  if (m) {
+    m.cancelled = true;
+    clearInterval(m.ticker);
+    m.cancel?.();
+    activeMissions.delete(droneId);
+    droneStateMap.delete(droneId);
+    altitudeManager.releaseLayer(droneId);
+    return m.pending;
+  }
+  return null;
 }
 
 export default { startDrone3D, stopDrone3D, haversineM, POWER_STATION, BATTERY_LOW_THRESHOLD };

@@ -1,6 +1,7 @@
 import mongoose from "mongoose"
 
 const MissionSchema = new mongoose.Schema({
+  plannerName: { type: String, maxlength: 32 },
   missionId: {
     type: String,
     required: true,

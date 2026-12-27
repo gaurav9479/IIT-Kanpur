@@ -11,8 +11,8 @@
  *  - Highlights drones in collision warning state
  */
 
-import React, { useEffect, useState, useRef, useCallback } from "react";
-import { Marker, Polyline, CircleMarker, Tooltip, useMap } from "react-leaflet";
+import React, { useEffect, useState, useRef } from "react";
+import { Marker, Polyline, CircleMarker, Tooltip } from "react-leaflet";
 import L from "leaflet";
 import { io } from "socket.io-client";
 import { SOCKET_URL } from "../config/mapConfig";
@@ -72,7 +72,6 @@ const Drone3DLayer = ({ externalDrones = {}, warningDrones = new Set() }) => {
   const [trails,   setTrails]   = useState({}); // droneId → { points:[[lat,lng]], phase, status }
   const [predictions, setPredictions] = useState([]); // Array of predictive warnings
   const socketRef = useRef(null);
-  const map = useMap();
 
   // Merge externalDrones on mount / prop change
   useEffect(() => {
@@ -90,10 +89,10 @@ const Drone3DLayer = ({ externalDrones = {}, warningDrones = new Set() }) => {
     socketRef.current = socket;
 
     socket.on("drone_position_3d", (data) => {
-      const { droneId, lat, lng, alt, phase, status } = data;
+      const { droneId, lat, lng, phase, status } = data;
       if (!droneId || lat == null || lng == null) return;
 
-      setDrones3D(prev => ({ ...prev, [droneId]: data }));
+      setDrones3D(prev => ({ ...prev, [droneId]: { ...prev[droneId], ...data } }));
 
       // Append to trail — store phase with each segment so we can
       // split the polyline into orange (pickup) and green (delivery) sections
@@ -152,7 +151,9 @@ const Drone3DLayer = ({ externalDrones = {}, warningDrones = new Set() }) => {
     };
   }, []);
 
-  const droneList = Object.values(drones3D);
+  // "delivered" includes the return flight. Keep showing it until landing.
+  const droneList = Object.values(drones3D).filter(drone =>
+    !drone.plannerName || !['idle', 'grounded'].includes(drone.status));
 
   return (
     <>
@@ -225,14 +226,14 @@ const Drone3DLayer = ({ externalDrones = {}, warningDrones = new Set() }) => {
             {/* Drone marker — coloured by permissible altitude layer */}
             <Marker
               position={[lat, lng]}
-              icon={createDroneIcon3D(droneId, alt, status, isWarning)}
+              icon={createDroneIcon3D(drone.plannerName ? droneId.slice(-8) : droneId, alt, status, isWarning)}
               zIndexOffset={isWarning ? 1000 : 0}
             >
               <Tooltip direction="top" offset={[0, -18]} permanent={false} sticky>
                 <div style={{ padding: "6px 10px", minWidth: 150, fontFamily: "system-ui, sans-serif" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
                     <span style={{ fontWeight: 800, fontSize: 11, textTransform: "uppercase", letterSpacing: "0.07em" }}>
-                      {droneId}
+                      {drone.displayName || droneId}
                     </span>
                     <span style={{
                       fontSize: 9, fontWeight: 700, textTransform: "uppercase",

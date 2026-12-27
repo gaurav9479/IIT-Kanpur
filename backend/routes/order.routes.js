@@ -7,7 +7,8 @@ import {
 } from "../controllers/order.controller.js";
 
 import validate from "../middleware/validate.js";
-import { orderSchema } from "../utils/validationSchemas.js";
+import { protectPlannerOrder } from "../middleware/plannerControls.js";
+import { plannerDispatchSchema } from "../utils/validationSchemas.js";
 // import { protect } from "../middleware/auth.js";
 
 const router = Router();
@@ -15,11 +16,11 @@ const router = Router();
 // router.use(protect); // Secure all order routes
 
 router.route("/")
-  .post(validate(orderSchema), createOrder)
+  .post(validate(plannerDispatchSchema), createOrder)
   .get(getAllOrders);
 
 router.route("/:id")
   .get(getOrderById)
-  .patch(updateOrder);
+  .patch(protectPlannerOrder, updateOrder);
 
 export default router;

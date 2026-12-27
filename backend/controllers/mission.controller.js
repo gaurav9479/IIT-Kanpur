@@ -1,35 +1,26 @@
 import asyncHandler from "../utils/AsyncHandler.js";
 import ApiError from "../utils/ApiError.js";
 import ApiResponse from "../utils/ApiResponse.js";
-import missionService from "../services/mission.service.js";
+import { dispatchPlannerMission, cancelPlannerMission, plannerQuota } from "../services/planner.service.js";
+import { plannerKey } from "../services/plannerQuota.js";
 import Mission from "../models/Mission.model.js";
 import navigationService from "../services/navigation.service.js";
 
-import Order from "../models/Order.model.js";
-
 export const dispatchMission = asyncHandler(async (req, res) => {
-  let { orderId, pickupLocation, dropLocation, weight } = req.body;
-
-  // If orderId is not provided, create a new order first (MissionPlanner use case)
-  if (!orderId) {
-    if (!pickupLocation || !dropLocation || !weight) {
-      throw new ApiError(400, "Either orderId or (pickupLocation, dropLocation, weight) is required");
-    }
-
-    const order = await Order.create({
-      pickupLocation,
-      dropLocation,
-      weight,
-      status: "pending"
-    });
-    orderId = order._id;
-  }
-
-  const mission = await missionService.createMission(orderId);
+  const mission = await dispatchPlannerMission(plannerKey(req.ip), req.body);
 
   return res.status(201).json(
     new ApiResponse(201, mission, "Mission dispatched successfully with 3D trajectory")
   );
+});
+
+export const getPlannerQuota = asyncHandler(async (req, res) => {
+  return res.json(new ApiResponse(200, await plannerQuota.status(plannerKey(req.ip)), "Planner quota"));
+});
+
+export const cancelPlannerDrone = asyncHandler(async (req, res) => {
+  await cancelPlannerMission(plannerKey(req.ip), req.params.droneId);
+  return res.json(new ApiResponse(200, await plannerQuota.status(plannerKey(req.ip)), "Route cancelled"));
 });
 
 export const getAllMissions = asyncHandler(async (req, res) => {

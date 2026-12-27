@@ -25,24 +25,14 @@ import {
   MAP_ZOOM,
   API_URL,
 } from '../config/mapConfig';
-import { useZones } from '../hooks/useZones';
 import { useAIPredictions } from '../hooks/useAIPredictions';
+import { usePlannerQuota } from '../hooks/usePlannerQuota';
 
 const ZONE_COLORS = {
   NO_FLY:     { stroke: '#ef4444', fill: '#ef4444' },
   RESTRICTED: { stroke: '#eab308', fill: '#eab308' },
   PRIORITY:   { stroke: '#3b82f6', fill: '#3b82f6' },
 };
-
-function zoneGeomToPositions(geometry) {
-  if (!geometry) return null;
-  if (geometry.type === 'Circle') {
-    const [lng, lat] = geometry.coordinates[0];
-    return { center: [lat, lng], radius: geometry.radius || 100 };
-  }
-  const ring = geometry.coordinates[0] || [];
-  return (ring || [])?.map(([lng, lat]) => [lat, lng]);
-}
 
 delete L.Icon.Default.prototype._getIconUrl;
 L.Icon.Default.mergeOptions({
@@ -99,6 +89,12 @@ const MapClickHandler = ({ onClick }) => {
 };
 
 const MissionPlanner = () => {
+  const [plannerName, setPlannerName] = useState(() => {
+    try { return localStorage.getItem('skytrace-planner-name') || ''; }
+    catch { return ''; }
+  });
+  const [cancelling, setCancelling] = useState(null);
+  const { quota, quotaError, refreshQuota } = usePlannerQuota();
   const [source,       setSource]       = useState(null);
   const [destination,  setDestination]  = useState(null);
   const [weight,       setWeight]       = useState(1.0);
@@ -108,7 +104,6 @@ const MissionPlanner = () => {
   const [routePath,    setRoutePath]    = useState(null);
   const [routeStats,   setRouteStats]   = useState(null);
   const [clickMode,    setClickMode]    = useState(false); // map click mode
-  const { zones } = useZones();
   const [windX,        setWindX]        = useState(5.0);
   const [windY,        setWindY]        = useState(0.0);
   const [batteryPrediction, setBatteryPrediction] = useState(null);
@@ -128,7 +123,6 @@ const MissionPlanner = () => {
   useEffect(() => {
     setRoutePath(null);
     setRouteStats(null);
-    setFeedback(null);
     if (!source || !destination) return;
 
     let cancelled = false;
@@ -144,7 +138,7 @@ const MissionPlanner = () => {
       setRoutePath(d.path || []);
       setRouteStats({ distance: d.distance, waypoints: d.waypoints, method: d.source });
     })
-    .catch(err => {
+    .catch(() => {
       if (cancelled) return;
       setRoutePath([
         { lat: source.lat, lng: source.lng },
@@ -177,26 +171,43 @@ const MissionPlanner = () => {
   }, [routeStats, weight, windX, windY, predictBattery]);
 
   const handleDeploy = async () => {
-    if (!source || !destination) return;
+    if (!source || !destination || !plannerName.trim() || isDeploying) return;
     setIsDeploying(true);
     setFeedback(null);
     try {
       const res = await axios.post(`${API_URL}/missions/dispatch`, {
+        plannerName: plannerName.trim(),
         pickupLocation: { lat: source.lat, lng: source.lng },
         dropLocation:   { lat: destination.lat, lng: destination.lng },
         weight: parseFloat(weight),
       });
-      const { missionId, droneId } = res.data?.data || res.data;
-      setFeedback({ type: 'success', msg: `✅ Dispatched! Mission: ${missionId || 'OK'} | Drone: ${droneId || 'Assigned'}` });
+      const { droneId, displayName } = res.data?.data || res.data;
+      try { localStorage.setItem('skytrace-planner-name', plannerName.trim()); } catch { /* Optional preference. */ }
+      setFeedback({ type: 'success', msg: `${displayName} dispatched (${droneId.slice(-8)}). Visible to everyone on the shared map.` });
       setSource(null); setDestination(null); setRoutePath(null); setRouteStats(null);
     } catch (error) {
       setFeedback({ type: 'error', msg: `❌ Failed: ${error.response?.data?.message || error.message}` });
     } finally {
       setIsDeploying(false);
+      await refreshQuota();
     }
   };
 
-  const canDeploy = source && destination && !isDeploying && !isPreviewing;
+  const handleCancel = async (droneId) => {
+    setCancelling(droneId);
+    try {
+      await axios.post(`${API_URL}/missions/planner-drones/${droneId}/cancel`);
+      setFeedback({ type: 'success', msg: 'Route cancelled. A drone slot is available again.' });
+    } catch (error) {
+      setFeedback({ type: 'error', msg: error.response?.data?.message || 'Could not cancel this route.' });
+    } finally {
+      setCancelling(null);
+      await refreshQuota();
+    }
+  };
+
+  const validName = /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,31}$/u.test(plannerName.trim());
+  const canDeploy = source && destination && validName && quota?.remaining > 0 && !quotaError && !isDeploying && !isPreviewing;
   const pathPositions = routePath ? routePath?.map(p => [p.lat, p.lng]) : [];
 
   return (
@@ -277,7 +288,7 @@ const MissionPlanner = () => {
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row gap-4">
         {/* Center Map Area */}
         <div className="flex-1 h-full min-h-0 rounded-3xl overflow-hidden glass-card relative border border-navy-900/10 shadow-2xl">
-          <SharedAirspaceMap className="h-full w-full z-0" showCongestion>
+          <SharedAirspaceMap className="h-full w-full z-0" showCongestion showDrones>
             {/* Map click handler for picking source/dest */}
             <MapClickHandler onClick={handleMapClick} />
 
@@ -441,7 +452,31 @@ const MissionPlanner = () => {
         </div>
 
         {/* Right Sidebar: All Controls, Inputs, and Route Details */}
-        <div className="w-full lg:w-[340px] flex flex-col gap-4">
+        <div className="w-full lg:w-[340px] flex flex-col gap-4 overflow-y-auto">
+          <div className="p-5 rounded-3xl border border-navy-900/10 bg-white space-y-3">
+            <label htmlFor="planner-name" className="block text-xs font-black uppercase tracking-widest text-navy-900">Your planner username</label>
+            <input id="planner-name" value={plannerName} onChange={event => setPlannerName(event.target.value)}
+              maxLength={32} autoComplete="nickname" placeholder="e.g. Gaurav"
+              className="w-full px-3 py-2 rounded-xl border border-navy-900/20 text-sm" />
+            <p className="text-xs text-navy-600">No login needed. Your name appears on your drones.</p>
+            {plannerName && !validName && <p className="text-xs text-red-700">Use letters, numbers, spaces, dots, underscores or hyphens. Start with a letter or number.</p>}
+            <p role="status" className="text-sm font-bold text-navy-900">
+              {quotaError || (quota ? `${quota.active} / ${quota.limit} active drones for your IP` : 'Checking available drone slots…')}
+            </p>
+            {quota?.remaining === 0 && <p className="text-xs text-amber-700">All five slots are in use. Wait for a route to finish or cancel one below.</p>}
+            {quota?.drones.map(drone => (
+              <div key={drone.droneId} className="flex items-center justify-between gap-2 border-t border-navy-900/10 pt-2">
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-bold" title={drone.droneId}>{drone.displayName}</p>
+                  <p className="text-[10px] text-navy-600">{drone.droneId.slice(-8)}</p>
+                </div>
+                <button onClick={() => handleCancel(drone.droneId)} disabled={!!cancelling}
+                  className="text-xs text-red-700 font-bold disabled:opacity-50">
+                  {cancelling === drone.droneId ? 'Cancelling…' : 'Cancel route'}
+                </button>
+              </div>
+            ))}
+          </div>
           <div className="p-5 rounded-3xl glass-card border border-navy-900/10 shadow-xl bg-white/80 backdrop-blur space-y-4">
             <h3 className="text-xs font-black uppercase tracking-widest text-navy-900 border-b border-navy-900/10 pb-2">
               Mission Parameters

@@ -50,6 +50,7 @@ export function useSocket() {
         socket.on('connect', () => {
             setConnected(true);
             socket.emit('join_admin'); 
+            fetchInitialState();
         });
 
         // --- Fetch Initial State ---
@@ -59,15 +60,37 @@ export function useSocket() {
                 const droneMap = {};
                 if (res.data && res.data.data) {
                     res.data.data.forEach(d => {
-                        droneMap[d.droneId] = d;
+                        droneMap[d.droneId] = {
+                            ...d, lat: d.location?.lat, lng: d.location?.lng,
+                            alt: ['idle', 'grounded'].includes(d.status) ? 0 : d.operatingAltitude,
+                        };
                     });
-                    setDrones(prev => ({ ...droneMap, ...prev }));
+                    setDrones(prev => {
+                        const next = { ...prev };
+                        for (const [id, drone] of Object.entries(droneMap)) {
+                            // A REST snapshot can lag live telemetry. Terminal states
+                            // are authoritative; keep newer live positions otherwise.
+                            next[id] = ['idle', 'grounded'].includes(drone.status)
+                                ? { ...prev[id], ...drone }
+                                : { ...drone, ...prev[id], plannerName: drone.plannerName, displayName: drone.displayName };
+                        }
+                        return next;
+                    });
                 }
             } catch (err) {
                 console.error("Failed to fetch initial drones:", err);
             }
         };
         fetchInitialState();
+        socket.on('drone_updated', data => {
+            if (!data?.droneId) return;
+            setDrones(prev => ({ ...prev, [data.droneId]: {
+                ...prev[data.droneId], ...data,
+                lat: data.location?.lat, lng: data.location?.lng,
+                alt: ['idle', 'grounded'].includes(data.status) ? 0 : data.operatingAltitude,
+            } }));
+        });
+        socket.on('planner_quota_changed', () => window.dispatchEvent(new Event('planner-quota-changed')));
 
         socket.on('disconnect', () => {
             setConnected(false);
@@ -152,6 +175,8 @@ export function useSocket() {
             socket.off('disconnect');
             socket.off('telemetry_update');
             socket.off('drone_position_3d');
+            socket.off('drone_updated');
+            socket.off('planner_quota_changed');
             socket.off('scenario_reset');
             socket.off('grid_update');
             socket.off('safety_alert');

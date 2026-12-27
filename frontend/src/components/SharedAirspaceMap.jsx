@@ -97,7 +97,7 @@ export default function SharedAirspaceMap({
       {showCongestion && <CongestionOverlay />}
 
       {/* ── Optional live drone layer ──────────────────────────── */}
-      {showDrones && <Drone3DLayer />}
+      {showDrones && <Drone3DLayer externalDrones={drones} />}
 
       {/* ── Campus road network (light grey) ──────────────────── */}
       {CAMPUS_EDGES?.map((edge, i) => (

@@ -1,6 +1,8 @@
 import mongoose from "mongoose"
 
 const DroneSchema = new mongoose.Schema({
+  plannerName: { type: String, maxlength: 32 },
+  displayName: { type: String },
   droneId: {
     type: String,
     required: true,

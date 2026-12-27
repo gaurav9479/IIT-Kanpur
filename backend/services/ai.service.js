@@ -1,6 +1,9 @@
 import axios from "axios";
 import logger from "../utils/logger.js";
 
+// A failed prediction must not leave a dispatch holding a quota slot forever.
+const aiClient = axios.create({ timeout: 10000 });
+
 const AI_URL = process.env.AI_MODULE_URL || process.env.AI_SERVICE_URL || "http://localhost:8000";
 
 class AIService {
@@ -32,7 +35,7 @@ class AIService {
                 hub_distance_km: 1.0
             }));
 
-            const response = await axios.post(`${AI_URL}/predict/congestion/batch`, payload);
+            const response = await aiClient.post(`${AI_URL}/predict/congestion/batch`, payload);
             return response.data.predictions;
         } catch (error) {
             logger.error(`[AI-SERVICE] Batch congestion prediction failed: ${error.message}`);
@@ -45,7 +48,7 @@ class AIService {
      */
     async predictETA(params) {
         try {
-            const response = await axios.post(`${AI_URL}/predict/eta`, {
+            const response = await aiClient.post(`${AI_URL}/predict/eta`, {
                 distance_km: params.distance || 1.0,
                 wind_speed: params.windSpeed || 5.0,
                 payload_kg: params.payload || 2.0,
@@ -69,7 +72,7 @@ class AIService {
      */
     async getLanesStatus() {
         try {
-            const response = await axios.get(`${AI_URL}/lanes/status`, { timeout: 60000 });
+            const response = await aiClient.get(`${AI_URL}/lanes/status`);
             return response.data;
         } catch (error) {
             logger.error(`[AI-SERVICE] Lanes status fetch failed: ${error.message}`);
@@ -82,7 +85,7 @@ class AIService {
      */
     async predictBatteryDrain(params) {
         try {
-            const response = await axios.post(`${AI_URL}/predict/battery`, {
+            const response = await aiClient.post(`${AI_URL}/predict/battery`, {
                 distance_km:     params.distance || 1.0,
                 wind_speed:      params.windSpeed || 5.0,
                 payload_kg:      params.payload || 2.0,

@@ -42,7 +42,12 @@ const DashboardOverview = ({ drones, alerts, gridData, warningDrones, connected,
       {/* ── Below the map panels ── */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
         <div className="lg:col-span-1">
-          <ScenarioPanel />
+          {import.meta.env.VITE_ENABLE_DEMO_CONTROLS === 'true' ? <ScenarioPanel /> : (
+            <div className="p-6 rounded-3xl border border-navy-900/10 bg-white space-y-2">
+              <h3 className="font-bold text-navy-900">Shared airspace</h3>
+              <p className="text-sm text-navy-600">Open Mission Planner, enter a username, and launch up to five drones per IP. Everyone sees the same live fleet.</p>
+            </div>
+          )}
         </div>
         <div className="lg:col-span-1">
           <AltitudeLegend drones={drones} />

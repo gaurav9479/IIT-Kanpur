@@ -26,8 +26,13 @@ import aiRoutes from "./routes/ai.routes.js";
 import collisionService from "./services/collision.service.js";
 import collision3D from "./services/collision3D.js";
 import zoneService from "./services/zone.service.js";
+import { recoverPlannerMissions } from "./services/planner.service.js";
 
 const app = express();
+// Set to 1 only behind a single trusted ALB, with direct access blocked.
+const proxyHops = Number(process.env.TRUST_PROXY_HOPS || 0);
+if (!Number.isInteger(proxyHops) || proxyHops < 0) throw new Error("Invalid TRUST_PROXY_HOPS");
+app.set("trust proxy", proxyHops);
 const httpServer = createServer(app);
 
 const io = new Server(httpServer, {
@@ -120,17 +125,20 @@ io.on("connection", (socket) => {
 
 // ✅ CONNECT DB + SERVICES
 connectDB().then(async () => {
+  await recoverPlannerMissions();
   // Initialise zone service first — safety + navigation depend on its cache
   await zoneService.init(io);
   collisionService.startMonitoring();
   collision3D.startMonitoring3D();
+  httpServer.listen(PORT, "0.0.0.0", () => {
+    console.log(`Drone Delivery API listening on port ${PORT}`);
+  });
+}).catch(error => {
+  logger.error(`Service initialization failed: ${error.message}`);
+  process.exit(1);
 });
 
 // ✅ IMPORTANT FIX: LISTEN ON 0.0.0.0
 const PORT = process.env.PORT || 5001;
-
-httpServer.listen(PORT, "0.0.0.0", () => {
-  console.log(`🚀 Server running on http://0.0.0.0:${PORT}`);
-});
 
 export { io };

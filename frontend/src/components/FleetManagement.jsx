@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion as Motion, AnimatePresence } from 'framer-motion';
 import { 
   Plane, 
   Battery, 
@@ -29,7 +29,7 @@ const getAltColor = (alt) => {
 
 const FleetManagement = () => {
   const navigate = useNavigate();
-  const { drones, connected } = useSocket();
+  const { drones } = useSocket();
   const droneList = useMemo(() => Object.values(drones), [drones]);
 
   const stats = useMemo(() => {
@@ -94,7 +94,7 @@ const FleetManagement = () => {
           { label: 'Ready/Idle', value: stats.idle, color: 'emerald' },
           { label: 'Grounded', value: stats.grounded, color: 'rose' }
         ]?.map((stat, i) => (
-          <motion.div
+          <Motion.div
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: i * 0.1 }}
@@ -103,7 +103,7 @@ const FleetManagement = () => {
           >
             <p className="text-[10px] font-black uppercase tracking-widest text-navy-500 mb-1">{stat.label}</p>
             <p className="text-3xl font-sora font-black text-navy-900 italic tracking-tighter">{stat.value}</p>
-          </motion.div>
+          </Motion.div>
         ))}
       </div>
 
@@ -116,7 +116,7 @@ const FleetManagement = () => {
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-6">
         <AnimatePresence>
           {droneList?.map((drone) => (
-            <motion.div
+            <Motion.div
               layout
               key={drone.droneId}
               initial={{ opacity: 0, scale: 0.9 }}
@@ -137,7 +137,7 @@ const FleetManagement = () => {
 
                     <div>
                       <h3 className="font-sora font-black text-lg tracking-tighter text-navy-900 italic italic">
-                        {drone.droneId}
+                        {drone.displayName || drone.droneId}
                       </h3>
                       <p className="text-[10px] font-black uppercase text-navy-500 tracking-widest">{drone.type || 'QUADCOPTER'}</p>
                     </div>
@@ -170,7 +170,7 @@ const FleetManagement = () => {
                       <span className={drone.batteryLevel < 25 ? 'text-rose-600' : 'text-navy-900'}>{drone.batteryLevel}%</span>
                     </div>
                     <div className="h-1.5 bg-navy-900/5 rounded-full overflow-hidden">
-                      <motion.div 
+                      <Motion.div
                         initial={{ width: 0 }}
                         animate={{ width: `${drone.batteryLevel}%` }}
                         className={`h-full ${
@@ -222,7 +222,7 @@ const FleetManagement = () => {
               <div className="absolute -bottom-6 -right-6 text-navy-900/5 transform group-hover:-translate-y-2 group-hover:-translate-x-2 transition-transform duration-700">
                 <Cpu size={120} />
               </div>
-            </motion.div>
+            </Motion.div>
           ))}
         </AnimatePresence>
       </div>

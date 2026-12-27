@@ -12,9 +12,11 @@ import drone3DService from "./drone3DService.js";
 import gridOccupancyService from "./gridOccupancy.service.js";
 import collisionService from "./collision.service.js";
 import ApiError from "../utils/ApiError.js";
+import { randomUUID } from "node:crypto";
+import { finishPlannerMission } from "./planner.service.js";
 
 class MissionService {
-    async createMission(orderId) {
+    async createMission(orderId, { drone: plannerDrone } = {}) {
         const order = await Order.findById(orderId);
         if (!order) {
             logger.error(`Mission creation failed: Order ${orderId} not found`);
@@ -25,7 +27,8 @@ class MissionService {
         const { pickupLocation, dropLocation, weight } = order;
 
         // Find best idle drone
-        const drone = await Drone.findOne({
+        const drone = plannerDrone || await Drone.findOne({
+            plannerName: { $exists: false },
             status: "idle",
             payloadCapacity: { $gte: weight }
         });
@@ -55,7 +58,7 @@ class MissionService {
                 }
             );
 
-            if (!navData || !navData.path) {
+            if (!navData || !navData.path || navData.path.length < 2) {
                 logger.error(`[MissionService] Lifecycle planning failed`);
                 throw new Error("Full lifecycle planning failed.");
             }
@@ -101,7 +104,8 @@ class MissionService {
         let mission;
         try {
             mission = await Mission.create({
-                missionId: `MSN-${Date.now()}`,
+                missionId: `MSN-${randomUUID()}`,
+                plannerName: drone.plannerName,
                 order: order._id,
                 drone: drone._id,
                 pickupNode: "IITK-NODE",
@@ -155,13 +159,18 @@ class MissionService {
             if (isBatteryScenario) {
                 logger.warn(`[MISSION] Battery scenario detected (${order.orderId}) → 5x drain multiplier applied to ${drone.droneId}`);
             }
-            drone3DService.startDrone3D(drone.droneId, path, 10, (id) => {
+            await drone3DService.startDrone3D(drone.droneId, path, 10, async (id) => {
+                await finishPlannerMission(id);
                 logger.info(`[3D] Drone ${id} completed 3D mission`);
-            }, drone.batteryLevel, payload, drainMultiplier);
+            }, drone.batteryLevel, payload, drainMultiplier, async (id) => {
+                await finishPlannerMission(id, "FAILED");
+            });
         } else {
             simulationService.startDeliverySimulation(order._id, drone._id);
         }
 
+        io.emit("drone_updated", drone);
+        io.emit("planner_quota_changed");
         return mission;
     }
 

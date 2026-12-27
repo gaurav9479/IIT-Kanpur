@@ -2,9 +2,12 @@ import orderService from "../services/order.service.js";
 import asyncHandler from "../utils/AsyncHandler.js";
 import ApiError from "../utils/ApiError.js";
 import ApiResponse from "../utils/ApiResponse.js";
+import { dispatchPlannerMission } from "../services/planner.service.js";
+import { plannerKey } from "../services/plannerQuota.js";
 
 export const createOrder = asyncHandler(async (req, res) => {
-  const order = await orderService.createOrder(req.body);
+  const mission = await dispatchPlannerMission(plannerKey(req.ip), req.body);
+  const order = await orderService.getOrderById(mission.order);
   return res.status(201).json(
     new ApiResponse(201, order, "Order created and drone assignment attempted")
   );

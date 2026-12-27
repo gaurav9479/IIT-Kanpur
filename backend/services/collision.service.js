@@ -210,6 +210,14 @@ class CollisionService {
     }
 
 
+    releaseDroneQueues(droneId) {
+        for (const queue of [takeoffQueue, landingQueue]) {
+            for (let i = queue.length - 1; i >= 0; i--) {
+                if (queue[i].droneId === droneId) queue.splice(i, 1);
+            }
+        }
+    }
+
     async completeLanding(droneId) {
         const idx = landingQueue.findIndex(d => d.droneId === droneId);
         if (idx !== -1) {
@@ -217,6 +225,7 @@ class CollisionService {
             landingQueue.splice(idx, 1);
             logger.info(`[LANDING] ${droneId} completed landing at ${entry.locationId}. Pads remaining: ${3 - landingQueue.filter(d => d.locationId === entry.locationId).length}`);
         }
+        this.releaseDroneQueues(droneId);
         await Drone.updateOne({ droneId }, { status: "idle", altitude: 0 });
     }
 

@@ -1,6 +1,7 @@
 import mongoose from "mongoose"
 
 const OrderSchema = new mongoose.Schema({
+  plannerName: { type: String, maxlength: 32 },
   pickupLocation: {
     lat: { type: Number, required: true },
     lng: { type: Number, required: true }
@@ -15,7 +16,7 @@ const OrderSchema = new mongoose.Schema({
   },
   status: {
     type: String,
-    enum: ["pending", "assigned", "picked", "in-flight", "delivered"],
+    enum: ["pending", "assigned", "picked", "in-flight", "delivered", "failed"],
     default: "pending"
   },
   assignedDrone: {

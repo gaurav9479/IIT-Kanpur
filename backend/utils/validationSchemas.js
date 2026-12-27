@@ -31,22 +31,22 @@ export const orderSchema = z.object({
   })
 });
 
-export const missionDispatchSchema = z.object({
+export const plannerDispatchSchema = z.object({
   body: z.object({
-    orderId: z.string().regex(/^[0-9a-fA-F]{24}$/, "Invalid MongoDB ID").optional(),
+    plannerName: z.string().trim().min(1).max(32),
     pickupLocation: z.object({
-      lat: z.number(),
-      lng: z.number(),
-    }).optional(),
+      lat: z.number().min(-90).max(90),
+      lng: z.number().min(-180).max(180),
+    }),
     dropLocation: z.object({
-      lat: z.number(),
-      lng: z.number(),
-    }).optional(),
-    weight: z.number().positive().optional()
-  }).refine(data => data.orderId || (data.pickupLocation && data.dropLocation && data.weight), {
-    message: "Either orderId or (pickupLocation, dropLocation, weight) must be provided"
-  })
+      lat: z.number().min(-90).max(90),
+      lng: z.number().min(-180).max(180),
+    }),
+    weight: z.number().positive().max(5),
+  }).strict(),
 });
+
+export const missionDispatchSchema = plannerDispatchSchema;
 
 export const telemetrySchema = z.object({
   body: z.object({
