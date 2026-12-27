@@ -18,7 +18,7 @@ const DroneSchema = new mongoose.Schema({
   },
   status: {
     type: String,
-    enum: ["idle", "delivering", "charging", "grounded", "picking up", "delivered"],
+    enum: ["idle", "delivering", "charging", "grounded", "hovering", "picking up", "delivered"],
     default: "idle"
   },
   payloadCapacity: {
@@ -30,6 +30,7 @@ const DroneSchema = new mongoose.Schema({
     enum: ["drone", "plane"],
     default: "drone"
   },
+  altitude: { type: Number, min: 0 },
   operatingAltitude: {
     type: Number,
     min: 80,

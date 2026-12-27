@@ -1,170 +1,115 @@
-/**
- * predictiveCollision.js
- * The core trajectory extrapolation engine for SkyTrace.
- * 
- * WHY IN-MEMORY MAP?
- * We replaced the original MongoDB polling method because real-time predictive collision 
- * requires sub-millisecond access to the absolute latest telemetry. A network round-trip 
- * to MongoDB for 50 drones every second introduces unacceptable latency. The Map acts as
- * an O(1) state store, updated directly by the 3D simulation tick.
- */
-
-import logger from "../utils/logger.js";
 import { io } from "../server.js";
-import { inverseHaversine, haversineDistance } from "../utils/trajectoryMath.js";
-import altitudeManager from "./altitudeManager.js";
-import Drone from "../models/Drone.model.js";
+import { ALTITUDE_LANES } from "../config/safety.config.js";
+import { haversineDistance } from "../utils/trajectoryMath.js";
+import { VERTICAL_SEPARATION_M } from "./altitudeManager.js";
 
-// O(1) Lookup Store for all active telemetry
-// Key: droneId
-// Value: { lat, lng, alt, speed, heading, status, timestamp, missionId }
+// Keep live telemetry separate from the controls owned by the simulation timers.
 export const droneStateMap = new Map();
+export const flightControls = new Map();
 
-// 15-second Pair Lock: Prevents duplicate resolution events for the same two drones.
-// Key: [droneIdA, droneIdB].sort().join('-')
-// Value: expiration timestamp (Date.now() + 15000)
-const pairLocks = new Map();
+const HORIZON_S = 15;
+const HORIZONTAL_M = 25;
 
-const HORIZONTAL_THRESHOLD_M = 10;
-const VERTICAL_THRESHOLD_M   = 50;
-const PREDICTION_INTERVALS_S = [3, 6, 9, 12, 15]; // T+3 to T+15 seconds
-
-/**
- * Sweeps the entire droneStateMap to predict and resolve future collisions.
- * 
- * WHY GRADUATED RESPONSE?
- * By predicting conflicts at multiple time intervals, we convert a reactive emergency 
- * into a scheduling problem. If we have >9 seconds, we can seamlessly reroute the drone 
- * using A* without disrupting its flight path. If we only have <5 seconds, we execute 
- * an emergency hover to prevent disaster.
- */
-export async function checkPredictiveCollision() {
-  const now = Date.now();
-  
-  // 1. Filter out stale or grounded drones
-  const activeDrones = [];
-  for (const [droneId, state] of droneStateMap.entries()) {
-    // Remove stale data (older than 3 seconds)
-    if (now - state.timestamp > 3000) continue;
-    // Ignore landed or charging drones
-    if (state.status === 'charging' || state.status === 'idle' || state.status === 'landed') continue;
-    
-    activeDrones.push({ droneId, ...state });
-  }
-
-  if (activeDrones.length < 2) return;
-
-  // 2. O(n^2) Pairwise Check (acceptable for < 100 drones)
-  for (let i = 0; i < activeDrones.length; i++) {
-    for (let j = i + 1; j < activeDrones.length; j++) {
-      const droneA = activeDrones[i];
-      const droneB = activeDrones[j];
-      
-      const pairKey = [droneA.droneId, droneB.droneId].sort().join('-');
-      
-      // Skip if locked in active resolution
-      if (pairLocks.has(pairKey) && pairLocks.get(pairKey) > now) continue;
-
-      // 3. Extrapolate Trajectories across Time Intervals
-      for (const t of PREDICTION_INTERVALS_S) {
-        // Assume constant altitude for prediction (most flights are level-cruise)
-        const posA = inverseHaversine(droneA.lat, droneA.lng, droneA.speed * t, droneA.heading);
-        const posB = inverseHaversine(droneB.lat, droneB.lng, droneB.speed * t, droneB.heading);
-
-        const distH = haversineDistance(posA, posB);
-        const distV = Math.abs((droneA.alt || 50) - (droneB.alt || 50));
-
-        // If they intersect at time T
-        if (distH < HORIZONTAL_THRESHOLD_M && distV < VERTICAL_THRESHOLD_M) {
-          // Lock pair for 15 seconds
-          pairLocks.set(pairKey, now + 15000);
-          
-          await resolveWithTime(droneA, droneB, t, {
-            lat: (posA.lat + posB.lat) / 2,
-            lng: (posA.lng + posB.lng) / 2,
-            alt: droneA.alt || 50
-          });
-          
-          break; // Stop checking further time intervals for this pair
-        }
-      }
-    }
-  }
+function forecast(control, plan) {
+  return Array.from({ length: HORIZON_S + 1 }, (_, t) => control.project(t, plan));
 }
 
-/**
- * Applies the graduated resolution strategy based on time to conflict.
- */
-async function resolveWithTime(droneA, droneB, timeToConflict, conflictPoint) {
-  // Deterministic Resolver: Higher Drone ID yields
-  const resolver = droneA.droneId > droneB.droneId ? droneA : droneB;
-  const other    = resolver === droneA ? droneB : droneA;
+function conflict(a, b) {
+  for (let t = 0; t <= HORIZON_S; t++) {
+    const p = a[t], q = b[t];
+    if (!p || !q || Math.abs(p.alt - q.alt) >= VERTICAL_SEPARATION_M) continue;
+    const distance = haversineDistance(p, q);
+    if (distance >= HORIZONTAL_M) continue;
+    // A pad departure must be able to clear its queue. Holding an aircraft
+    // that is already moving away can pin the whole queue in place.
+    if (a[0] && b[0] && a[1] && b[1] && Math.abs(a[0].alt - b[0].alt) < VERTICAL_SEPARATION_M &&
+        haversineDistance(a[1], b[1]) > haversineDistance(a[0], b[0]) + 1 &&
+        distance >= haversineDistance(a[0], b[0])) continue;
+    return t;
+  }
+  return null;
+}
 
-  let severity = 'CRITICAL';
-  let action   = 'HOVER';
+// Congestion is advisory. Never turn it into a maneuver through occupied airspace.
+export function clearForLayerChange(id, plan) {
+  const projected = forecast(flightControls.get(id), plan);
+  for (const [otherId, other] of flightControls) {
+    if (otherId !== id && conflict(projected, forecast(other)) !== null) return false;
+  }
+  return true;
+}
 
-  if (timeToConflict > 9) {
-    severity = 'EARLY';
-    action = 'REROUTE';
-    
-    // 1. Place a temporary soft block on the A* grid at the conflict point
-    altitudeManager.addTemporaryBlock(conflictPoint.lat, conflictPoint.lng, 15); // 15m radius
-    
-    // 2. Emit predictive_reroute to specific drone room
-    io.to(`drone_${resolver.droneId}`).emit('predictive_reroute', {
-      droneId: resolver.droneId,
-      conflictPoint
-    });
-    
-    logger.info(`[PREDICT] EARLY Warning: ${resolver.droneId} rerouting away from ${other.droneId} at T+${timeToConflict}s`);
-    
-  } else if (timeToConflict > 4) {
-    severity = 'MODERATE';
-    action = 'ALTITUDE';
-    
-    // Try to escalate lane, fallback to descent, fallback to hover
-    let newAlt = altitudeManager.escalateLayer(resolver.droneId);
-    if (newAlt) {
-       await Drone.updateOne({ droneId: resolver.droneId }, { altitude: newAlt });
-       droneStateMap.get(resolver.droneId).alt = newAlt; // Update in-memory state immediately
-       
-       io.to(`drone_${resolver.droneId}`).emit('altitude_change', {
-         droneId: resolver.droneId,
-         newAltitude: newAlt
-       });
-       logger.info(`[PREDICT] MODERATE Warning: ${resolver.droneId} escalating to ${newAlt}m avoiding ${other.droneId} at T+${timeToConflict}s`);
-    } else {
-       // Escalation failed, force hover
-       action = 'HOVER';
-       severity = 'CRITICAL';
-       await Drone.updateOne({ droneId: resolver.droneId }, { status: "hovering" });
-       droneStateMap.get(resolver.droneId).status = "hovering";
-       droneStateMap.get(resolver.droneId).speed = 0;
-       io.to(`drone_${resolver.droneId}`).emit('emergency_hover', { droneId: resolver.droneId });
-       logger.warn(`[PREDICT] MODERATE Escalate Failed: ${resolver.droneId} forced to HOVER`);
+// Check the climb/descent and the new cruise segment against the entire fleet.
+// Only adjacent lanes are reachable in a single maneuver.
+function tryLayer(flight, otherFlight, fleet, now) {
+  const { control, state } = flight;
+  for (const delta of [VERTICAL_SEPARATION_M, -VERTICAL_SEPARATION_M]) {
+    const target = state.alt + delta;
+    if (!ALTITUDE_LANES.some(lane => lane.altitude === target)) continue;
+    const plan = control.planLayer(target);
+    if (!plan) continue;
+    const projected = forecast(control, plan);
+    // For an imminent encounter, pause the other aircraft while this one
+    // moves vertically. Otherwise the moving aircraft could reach the climb.
+    const immediate = conflict(projected, otherFlight.path) !== null;
+    if (immediate && !otherFlight.control.canAdjust()) continue;
+    if (immediate && Math.abs(otherFlight.state.alt - target) < VERTICAL_SEPARATION_M) continue;
+    if (fleet.some(other => other !== flight && other !== otherFlight && conflict(projected, other.path) !== null)) continue;
+    if (immediate) {
+      otherFlight.control.hold(now + 6000);
+      otherFlight.path = forecast(otherFlight.control);
     }
+    control.applyLayer(plan, target, "CONFLICT_AVOIDANCE");
+    flight.path = projected;
+    return true;
+  }
+  return false;
+}
 
-  } else {
-    // CRITICAL: Immediate hover required to prevent collision
-    severity = 'CRITICAL';
-    action = 'HOVER';
-    
-    await Drone.updateOne({ droneId: resolver.droneId }, { status: "hovering" });
-    droneStateMap.get(resolver.droneId).status = "hovering";
-    droneStateMap.get(resolver.droneId).speed = 0;
-    io.to(`drone_${resolver.droneId}`).emit('emergency_hover', { droneId: resolver.droneId });
-    
-    logger.warn(`[PREDICT] CRITICAL Warning: ${resolver.droneId} emergency HOVER avoiding ${other.droneId} at T+${timeToConflict}s`);
+export function checkPredictiveCollision() {
+  const now = Date.now();
+  const fleet = [];
+  for (const [id, control] of flightControls) {
+    const state = droneStateMap.get(id);
+    if (!state || state.alt <= 0 || now - state.timestamp > 3000) continue;
+    fleet.push({ id, state, control, path: forecast(control) });
   }
 
-  // Broadcast warning to Admin UI
-  io.to('admin_dashboard').emit('predictive_warning', {
-    type: severity,
-    drone1: resolver.droneId,
-    drone2: other.droneId,
-    timeToConflict,
-    conflictPoint,
-    resolutionAction: action,
-    timestamp: Date.now()
-  });
+  // Stable priority. Update forecasts immediately so later pairs see earlier decisions.
+  fleet.sort((a, b) => a.id.localeCompare(b.id));
+  const adjusted = new Set();
+  for (let i = 0; i < fleet.length; i++) {
+    for (let j = i + 1; j < fleet.length; j++) {
+      const a = fleet[i], b = fleet[j];
+      const t = conflict(a.path, b.path);
+      if (t === null) continue;
+      const p = a.path[t], q = b.path[t];
+      const candidates = [b, a].filter(f => !adjusted.has(f) && f.control.canAdjust());
+      if (!candidates.length) continue;
+      let resolver = candidates.find(f => tryLayer(f, f === a ? b : a, fleet, now));
+      const action = resolver ? "ALTITUDE" : "HOVER";
+      if (!resolver) {
+        // Hold real route progress, then reassess on the next sweep.
+        resolver = candidates[0];
+        resolver.control.hold(now + 2200);
+        resolver.path = forecast(resolver.control);
+      }
+      adjusted.add(resolver);
+      const remaining = action === "HOVER" ? conflict(a.path, b.path) : null;
+      if (remaining !== null && remaining <= 2) {
+        const other = resolver === a ? b : a;
+        if (other.control.canAdjust()) {
+          other.control.hold(now + 2200);
+          other.path = forecast(other.control);
+          adjusted.add(other);
+        }
+      }
+      io.to("admin_dashboard").emit("predictive_warning", {
+        type: t <= 4 ? "CRITICAL" : t <= 9 ? "MODERATE" : "EARLY",
+        drone1: resolver.id, drone2: resolver === a ? b.id : a.id,
+        timeToConflict: t, resolutionAction: action, timestamp: now,
+        conflictPoint: { lat: (p.lat + q.lat) / 2, lng: (p.lng + q.lng) / 2, alt: p.alt },
+      });
+    }
+  }
 }

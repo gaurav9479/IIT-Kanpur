@@ -7,13 +7,13 @@ let databaseFailure = false, completed = 0, failed = 0;
 const io = { emit: (...args) => events.push(args), to() { return this; } };
 mock.module("../server.js", { namedExports: { io } });
 mock.module("../models/Drone.model.js", { defaultExport: {
-  async findOne() { return { operatingAltitude: 80, plannerName: "Gaurav", displayName: "Gaurav · Drone 1" }; },
+  async findOne({ droneId }) { return { operatingAltitude: Number(droneId.split("-")[1]) % 2 ? 130 : 80, plannerName: "Gaurav", displayName: "Gaurav · Drone 1" }; },
   async updateOne() { if (databaseFailure) throw new Error("Database unavailable"); },
 } });
 mock.module("../utils/logger.js", { defaultExport: { info() {}, warn() {}, error() {} } });
 mock.module("../services/altitudeManager.js", { defaultExport: {
   assignLayer() { return 80; }, releaseLayer() {}, getAltitudeColor() { return "blue"; },
-  escalateLayer(id) { escalations.push(id); return 130; },
+  changeLayer(id) { escalations.push(id); return 130; },
 } });
 mock.module("../services/collision3D.js", { defaultExport: {} });
 mock.module("axios", { defaultExport: {
@@ -32,7 +32,7 @@ mock.module("../services/safety.service.js", { defaultExport: { isInsideNFZ() { 
 mock.module("../services/collision.service.js", { defaultExport: {
   requestLanding() { return { status: "CLEARED" }; }, async completeLanding() {}, releaseDroneQueues() {},
 } });
-mock.module("../services/predictiveCollision.js", { namedExports: { droneStateMap: live } });
+mock.module("../services/predictiveCollision.js", { namedExports: { droneStateMap: live, flightControls: new Map(), clearForLayerChange: () => true } });
 const engine = (await import("../services/drone3DService.js")).default;
 const ai = (await import("../services/ai.service.js")).default;
 const grid = (await import("../services/gridOccupancy.service.js")).default;
@@ -48,7 +48,8 @@ test("100 drones and dashboard share lane refreshes without blocking telemetry",
   };
   await Promise.all(ids.map((id, i) => {
     const alt = i % 2 ? 130 : 80;
-    return engine.startDrone3D(id, [{ lat: 26.51, lng: 80.23, alt }, { lat: 26.53, lng: 80.24, alt }]);
+    const lng = 80.23 + i * 0.0006; // Parallel routes isolate the batching test from proximity holds.
+    return engine.startDrone3D(id, [{ lat: 26.51, lng, alt }, { lat: 26.53, lng, alt }]);
   }));
   await advance(5);
   assert.equal(laneRequests.length, 1);

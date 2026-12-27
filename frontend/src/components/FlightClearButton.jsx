@@ -72,7 +72,7 @@ export default function FlightClearButton({ terminate = false, collapsed, disabl
               ? `This will cancel ${flights.length} active ${flights.length === 1 ? 'flight' : 'flights'} for your IP and free the slots.`
               : 'There are no active flights for your IP.'}</p>
             {flights.length > 0 && (
-              <ul className="divide-y divide-slate-200 rounded-xl bg-slate-50 px-3">
+              <ul className="max-h-[40vh] overflow-y-auto divide-y divide-slate-200 rounded-xl bg-slate-50 px-3">
                 {flights.map(flight => (
                   <li key={flight.droneId} className="flex justify-between gap-2 py-2">
                     <span className="truncate">{flight.displayName}</span>

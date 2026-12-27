@@ -1,3 +1,4 @@
+import { MAX_PAYLOAD_KG } from "../config/planner.config.js";
 import { z } from "zod";
 
 export const droneSchema = z.object({
@@ -42,7 +43,9 @@ export const plannerDispatchSchema = z.object({
       lat: z.number().min(-90).max(90),
       lng: z.number().min(-180).max(180),
     }),
-    weight: z.number().positive().max(5),
+    weight: z.number({ error: "Enter a payload in kilograms." })
+      .positive("Payload must be greater than 0 kg.")
+      .max(MAX_PAYLOAD_KG, `Payload must be ${MAX_PAYLOAD_KG} kg or less.`),
   }).strict(),
 });
 

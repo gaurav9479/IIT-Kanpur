@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import { ipKeyGenerator } from "express-rate-limit";
 import ApiError from "../utils/ApiError.js";
+import { MAX_ACTIVE_DRONES } from "../config/planner.config.js";
 
-export const MAX_ACTIVE_DRONES = 5;
+export { MAX_ACTIVE_DRONES };
 
 export function plannerKey(ip) {
   if (!ip) throw new ApiError(400, "Unable to identify planner address");
@@ -25,7 +26,11 @@ export class PlannerQuota {
 
   async reserve(ownerKey, name) {
     const plannerName = normalizePlannerName(name);
+    // Skip occupied slots without a failed MongoDB insert for each one.
+    // The unique _id still decides races between simultaneous dispatches.
+    const occupied = new Set((await this.slots.find({ ownerKey }, { slot: 1 })).map(row => row.slot));
     for (let slot = 1; slot <= MAX_ACTIVE_DRONES; slot++) {
+      if (occupied.has(slot)) continue;
       try {
         return await this.slots.create({
           _id: `${ownerKey}:${slot}`, ownerKey, slot, plannerName,
@@ -35,7 +40,7 @@ export class PlannerQuota {
         if (error.code !== 11000) throw error;
       }
     }
-    throw new ApiError(429, "Your IP already has 5 active drones. Wait for a route to finish or cancel one.");
+    throw new ApiError(429, `Your IP already has ${MAX_ACTIVE_DRONES} active drones. Wait for a route to finish or cancel one.`);
   }
 
   async release(reservation) {

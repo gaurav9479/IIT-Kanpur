@@ -29,6 +29,8 @@ import {
 import { useAIPredictions } from '../hooks/useAIPredictions';
 import { usePlannerQuota } from '../hooks/usePlannerQuota';
 
+const MAX_PAYLOAD_KG = 5;
+
 const ZONE_COLORS = {
   NO_FLY:     { stroke: '#ef4444', fill: '#ef4444' },
   RESTRICTED: { stroke: '#eab308', fill: '#eab308' },
@@ -110,6 +112,8 @@ const MissionPlanner = () => {
   const [windY,        setWindY]        = useState(0.0);
   const [batteryPrediction, setBatteryPrediction] = useState(null);
   const { predictBattery } = useAIPredictions();
+  const payloadKg = Number(weight);
+  const validPayload = payloadKg > 0 && payloadKg <= MAX_PAYLOAD_KG;
 
   const handleMapClick = (latlng) => {
     if (!clickMode) return;
@@ -153,7 +157,7 @@ const MissionPlanner = () => {
   }, [source, destination]);
 
   useEffect(() => {
-    if (!routeStats || !routeStats.distance) {
+    if (!validPayload || !routeStats?.distance) {
       setBatteryPrediction(null);
       return;
     }
@@ -162,7 +166,7 @@ const MissionPlanner = () => {
     predictBattery({
       distance: routeStats.distance / 1000,
       windSpeed: windMagnitude,
-      payload: parseFloat(weight)
+      payload: payloadKg
     }).then(res => {
       if (!cancelled) setBatteryPrediction(res);
     }).catch(err => {
@@ -170,10 +174,13 @@ const MissionPlanner = () => {
       if (!cancelled) setBatteryPrediction(null);
     });
     return () => { cancelled = true; };
-  }, [routeStats, weight, windX, windY, predictBattery]);
+  }, [routeStats, validPayload, payloadKg, windX, windY, predictBattery]);
+
+  const validName = /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,31}$/u.test(plannerName.trim());
+  const canDeploy = source && destination && validName && validPayload && quota?.remaining > 0 && !quotaError && !isDeploying && !isPreviewing && !cancelling;
 
   const handleDeploy = async () => {
-    if (!source || !destination || !plannerName.trim() || isDeploying) return;
+    if (!canDeploy) return;
     setIsDeploying(true);
     setFeedback(null);
     try {
@@ -181,7 +188,7 @@ const MissionPlanner = () => {
         plannerName: plannerName.trim(),
         pickupLocation: { lat: source.lat, lng: source.lng },
         dropLocation:   { lat: destination.lat, lng: destination.lng },
-        weight: parseFloat(weight),
+        weight: payloadKg,
       });
       const { droneId, displayName } = res.data?.data || res.data;
       try { localStorage.setItem('skytrace-planner-name', plannerName.trim()); } catch { /* Optional preference. */ }
@@ -210,8 +217,6 @@ const MissionPlanner = () => {
     }
   };
 
-  const validName = /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,31}$/u.test(plannerName.trim());
-  const canDeploy = source && destination && validName && quota?.remaining > 0 && !quotaError && !isDeploying && !isPreviewing && !cancelling;
   const pathPositions = routePath ? routePath?.map(p => [p.lat, p.lng]) : [];
 
   return (
@@ -475,22 +480,24 @@ const MissionPlanner = () => {
             </p>
             <FlightClearButton
               disabled={!quota?.active || !!quotaError || !!cancelling || isDeploying}
-              onCleared={() => setFeedback({ type: 'success', msg: 'Flights cleared. All five slots are available.' })}
+              onCleared={() => setFeedback({ type: 'success', msg: 'Flights cleared. All slots are available.' })}
               className="flex w-full items-center justify-center gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-bold text-red-700 enabled:hover:bg-red-100 disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-50 disabled:text-slate-500"
             />
-            {quota?.remaining === 0 && <p className="text-xs text-amber-700">All five slots are in use. Wait for a route to finish or cancel one below.</p>}
-            {quota?.drones.map(drone => (
-              <div key={drone.droneId} className="flex items-center justify-between gap-2 border-t border-navy-900/10 pt-2">
-                <div className="min-w-0">
-                  <p className="truncate text-xs font-bold" title={drone.droneId}>{drone.displayName}</p>
-                  <p className="text-[10px] text-navy-600">{drone.droneId.slice(-8)}</p>
+            {quota?.remaining === 0 && <p className="text-xs text-amber-700">All {quota.limit} slots are in use. Wait for a route to finish or cancel one below.</p>}
+            {!!quota?.drones.length && <div className="max-h-48 overflow-y-auto space-y-2">
+              {quota.drones.map(drone => (
+                <div key={drone.droneId} className="flex items-center justify-between gap-2 border-t border-navy-900/10 pt-2">
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-bold" title={drone.droneId}>{drone.displayName}</p>
+                    <p className="text-[10px] text-navy-600">{drone.droneId.slice(-8)}</p>
+                  </div>
+                  <button onClick={() => handleCancel(drone.droneId)} disabled={!!cancelling || isDeploying}
+                    className="text-xs text-red-700 font-bold disabled:opacity-50">
+                    {cancelling === drone.droneId ? 'Cancelling…' : 'Cancel route'}
+                  </button>
                 </div>
-                <button onClick={() => handleCancel(drone.droneId)} disabled={!!cancelling || isDeploying}
-                  className="text-xs text-red-700 font-bold disabled:opacity-50">
-                  {cancelling === drone.droneId ? 'Cancelling…' : 'Cancel route'}
-                </button>
-              </div>
-            ))}
+              ))}
+            </div>}
           </div>
           <div className="p-5 rounded-3xl glass-card border border-navy-900/10 shadow-xl bg-white/80 backdrop-blur space-y-4">
             <h3 className="text-xs font-black uppercase tracking-widest text-navy-900 border-b border-navy-900/10 pb-2">
@@ -529,9 +536,11 @@ const MissionPlanner = () => {
 
             <div className="grid grid-cols-3 gap-2 pt-1">
               <div className="flex flex-col gap-1">
-                <label className="text-[9px] font-black text-navy-600 uppercase tracking-widest truncate">Payload(kg)</label>
-                <input type="number" min="0.1" max="5" step="0.1" value={weight} onChange={e => setWeight(e.target.value)}
-                  className="w-full px-2 py-2 rounded-xl border border-navy-900/10 bg-white text-navy-900 font-bold text-xs text-center focus:outline-none focus:ring-2 focus:ring-navy-900"
+                <label htmlFor="payload-kg" className="text-[9px] font-black text-navy-600 uppercase tracking-widest truncate">Payload (kg)</label>
+                <input id="payload-kg" type="number" min="0" max={MAX_PAYLOAD_KG} step="any" required
+                  value={weight} onChange={e => setWeight(e.target.value)}
+                  aria-invalid={!validPayload} aria-describedby="payload-help"
+                  className="w-full px-2 py-2 rounded-xl border border-navy-900/10 aria-invalid:border-red-500 bg-white text-navy-900 font-bold text-xs text-center focus:outline-none focus:ring-2 focus:ring-navy-900"
                 />
               </div>
 
@@ -550,6 +559,9 @@ const MissionPlanner = () => {
               </div>
             </div>
 
+            <p id="payload-help" aria-live="polite" className={validPayload ? 'text-xs text-navy-600' : 'text-xs font-bold text-red-700'}>
+              {validPayload ? `Maximum payload per drone is ${MAX_PAYLOAD_KG} kg.` : `Enter a payload above 0 kg and up to ${MAX_PAYLOAD_KG} kg.`}
+            </p>
             <div className="flex items-center gap-2 p-2.5 rounded-xl border border-red-200 bg-red-50/80">
               <ShieldAlert size={14} className="text-red-500 flex-shrink-0" />
               <span className="text-[9px] font-black text-red-600 uppercase tracking-wider">

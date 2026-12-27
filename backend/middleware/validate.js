@@ -1,19 +1,18 @@
 import ApiError from "../utils/ApiError.js";
 
 const validate = (schema) => (req, res, next) => {
-    try {
-        schema.parse({
-            body: req.body,
-            query: req.query,
-            params: req.params,
-        });
-        next();
-    } catch (error) {
-        // Detailed Zod error formatting
-        const errorMessage = error.errors?.map((err) => `${err.path.join(".")}: ${err.message}`).join(" | ") || error.message;
-            
-        throw new ApiError(400, `Schema Validation Failed: ${errorMessage}`);
+    const result = schema.safeParse({
+        body: req.body,
+        query: req.query,
+        params: req.params,
+    });
+    if (!result.success) {
+        const details = result.error.issues.map(issue =>
+            `${issue.path.join(".")}: ${issue.message}`
+        ).join(" | ");
+        throw new ApiError(400, `Schema Validation Failed: ${details}`);
     }
+    return next();
 };
 
 export default validate;

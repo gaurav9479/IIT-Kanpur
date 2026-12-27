@@ -1,10 +1,11 @@
 /**
  * altitudeManager.js
  * Manages altitude layer assignment for all active drones.
- * Implements the 3-layer smart airspace (40m / 50m / 60m) with
+ * Assigns planner drones to configured cruise lanes with
  * conflict detection and priority-based resolution.
  */
 
+import { ALTITUDE_LANES } from "../config/safety.config.js";
 import logger from "../utils/logger.js";
 import { io } from "../server.js";
 
@@ -46,14 +47,14 @@ const tempBlocks = new Map();
  * Picks the least-congested layer starting from lowest.
  * Returns the assigned altitude (meters).
  */
-function assignLayer(droneId) {
+function assignLayer(droneId, lanes = ALTITUDE_LAYERS) {
   // If already assigned, return current
   if (droneLayerMap.has(droneId)) {
     return droneLayerMap.get(droneId).altitude;
   }
 
   // Pick layer with fewest occupants
-  const sorted = [...ALTITUDE_LAYERS].sort((a, b) => {
+  const sorted = ALTITUDE_LAYERS.filter(layer => lanes.some(l => l.altitude === layer.altitude)).sort((a, b) => {
     const countA = layerCount.get(a.id)?.size ?? 0;
     const countB = layerCount.get(b.id)?.size ?? 0;
     return countA - countB;
@@ -80,21 +81,27 @@ function escalateLayer(droneId) {
     return null; // No higher layer available
   }
 
-  const nextLayer = ALTITUDE_LAYERS[currentIndex + 1];
+  return changeLayer(droneId, ALTITUDE_LAYERS[currentIndex + 1].altitude);
+}
+
+// The engine flies the transition. This reservation represents the target.
+function changeLayer(droneId, altitude, reason = "CONFLICT_ESCALATION") {
+  const current = droneLayerMap.get(droneId);
+  const nextLayer = ALTITUDE_LAYERS.find(layer => layer.altitude === altitude);
+  if (!nextLayer) return null;
   _release(droneId);
   _assign(droneId, nextLayer);
-
-  io.to("admin_dashboard").emit("altitude_change", {
-    droneId,
-    previousAltitude: current.altitude,
-    newAltitude: nextLayer.altitude,
-    layerId: nextLayer.id,
-    reason: "CONFLICT_ESCALATION",
-    timestamp: new Date(),
+  const event = {
+    droneId, previousAltitude: current?.altitude, newAltitude: altitude,
+    layerId: nextLayer.id, reason, timestamp: new Date(),
+  };
+  io.to("admin_dashboard").emit("altitude_change", event);
+  io.to(`drone_${droneId}`).emit("altitude_change", event);
+  io.emit("event_log", {
+    message: `Altitude adjustment: ${droneId} → ${altitude}m (${reason})`,
+    type: "warning",
   });
-
-  logger.info(`[ALT] ${droneId} escalated ${current.altitude}m → ${nextLayer.altitude}m`);
-  return nextLayer.altitude;
+  return altitude;
 }
 
 /**
@@ -190,6 +197,8 @@ function _release(droneId) {
 
 export default {
   assignLayer,
+  assignPlannerLayer: droneId => assignLayer(droneId, ALTITUDE_LANES),
+  changeLayer,
   escalateLayer,
   releaseLayer,
   getAssignment,

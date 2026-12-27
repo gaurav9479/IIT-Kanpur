@@ -48,9 +48,11 @@ class CollisionService {
                     const droneA = activeDrones[i];
                     const droneB = activeDrones[j];
 
+                    // Planner flights use the live trajectory resolver, not DB-only commands.
+                    if (droneA.plannerName && droneB.plannerName) continue;
                     const distance = distanceCalculator.calculate3DDistance(
-                        { lat: droneA.location.lat, lng: droneA.location.lng, altitude: droneA.altitude || 50 },
-                        { lat: droneB.location.lat, lng: droneB.location.lng, altitude: droneB.altitude || 50 }
+                        { lat: droneA.location.lat, lng: droneA.location.lng, altitude: droneA.altitude ?? 50 },
+                        { lat: droneB.location.lat, lng: droneB.location.lng, altitude: droneB.altitude ?? 50 }
                     );
 
                     if (distance < this.SAFETY_THRESHOLD) {
@@ -75,7 +77,7 @@ class CollisionService {
             type = "collision_critical";
         } else {
             const verticalDist = Math.abs(
-                (droneA.altitude || 50) - (droneB.altitude || 50)
+                (droneA.altitude ?? 50) - (droneB.altitude ?? 50)
             );
 
             if (verticalDist < VERTICAL_BUFFER_M) {
@@ -113,8 +115,8 @@ class CollisionService {
     // Higher drone climbs to next altitude lane
     // ─────────────────────────────────────────────
     async resolveVerticalConflict(droneA, droneB) {
-        const altA = droneA.altitude || 50;
-        const altB = droneB.altitude || 50;
+        const altA = droneA.altitude ?? 50;
+        const altB = droneB.altitude ?? 50;
 
         const [climber, holder] = altA >= altB
             ? [droneA, droneB]
@@ -184,14 +186,20 @@ class CollisionService {
      * REQUEST LANDING
      * Multi-drone landing support (3 pads per hub).
      */
-    requestLanding(droneId, locationId, isEmergency = false) {
-        const MAX_LANDING_PADS = 3;
+    requestLanding(droneId, locationId, isEmergency = false, padCount = 3, departure = false) {
+        // A previous pickup must never keep a drone queued at the next stop.
+        const previous = landingQueue.findIndex(d => d.droneId === droneId && d.locationId !== locationId);
+        if (previous !== -1) landingQueue.splice(previous, 1);
         
         // Add to queue if not already present
         const existing = landingQueue.find(d => d.droneId === droneId);
         if (!existing) {
-            const entry = { droneId, locationId, isEmergency, timestamp: Date.now() };
+            const entry = { droneId, locationId, isEmergency, departure, timestamp: Date.now() };
+            // Returning flights precede queued launches, but never preempt the pad user.
+            const queuedLaunch = landingQueue.filter(d => d.locationId === locationId)
+                .slice(padCount).find(d => d.departure);
             if (isEmergency) landingQueue.unshift(entry);
+            else if (!departure && queuedLaunch) landingQueue.splice(landingQueue.indexOf(queuedLaunch), 0, entry);
             else landingQueue.push(entry);
         }
 
@@ -199,13 +207,13 @@ class CollisionService {
         const queueForLoc = landingQueue.filter(d => d.locationId === locationId);
         const position = queueForLoc.findIndex(d => d.droneId === droneId);
         
-        const isCleared = position >= 0 && position < MAX_LANDING_PADS;
+        const isCleared = position >= 0 && position < padCount;
 
         return {
             status: isCleared ? "CLEARED" : "HOLDING",
             position: position + 1,
             totalInQueue: queueForLoc.length,
-            padsAvailable: Math.max(0, MAX_LANDING_PADS - queueForLoc.length)
+            padsAvailable: Math.max(0, padCount - queueForLoc.length)
         };
     }
 

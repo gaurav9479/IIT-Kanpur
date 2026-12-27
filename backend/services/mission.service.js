@@ -3,7 +3,7 @@ import Drone from "../models/Drone.model.js";
 import Order from "../models/Order.model.js";
 import navigationService from "./navigation.service.js";
 import aiService from "./ai.service.js";
-import { NO_FLY_ZONES } from "../config/safety.config.js";
+import { ALTITUDE_LANES, NO_FLY_ZONES } from "../config/safety.config.js";
 import { io } from "../server.js";
 import logger from "../utils/logger.js";
 import simulationService from "./simulation.service.js";
@@ -116,7 +116,7 @@ class MissionService {
                 batteryAfter: isNaN(batteryAfter) ? drone.batteryLevel : batteryAfter,
                 totalDistance: validDistance,
                 trajectoryData: path,
-                lane: navData.lane || "L1",
+                lane: navData.lane || ALTITUDE_LANES.find(l => l.altitude === drone.operatingAltitude)?.id || "L1",
                 slotIndex: navData.slotIndex || 0
             });
         } catch (error) {

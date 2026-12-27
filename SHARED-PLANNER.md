@@ -5,8 +5,8 @@ No login or fleet seeding is required. Each dispatch creates a drone with a UUID
 and a display label such as `Gaurav · Drone 1`. Duplicate usernames are allowed;
 UUIDs distinguish their drones. The shared map shows all active planner drones.
 
-Each public IP can hold five active routes, including pending dispatches and
-charging flights. Five distinct IPs can therefore run 25 drones. Changing a
+Each public IP can hold 20 active routes, including pending dispatches and
+charging flights. Five distinct IPs can therefore run 100 drones. Changing a
 username, refreshing, opening a new tab, or closing the browser does not free
 slots. Completed routes, cancellation, and failed dispatches free their slots.
 Cancellation is authorized by IP, matching the quota. Shared-Wi-Fi handling is
@@ -63,7 +63,7 @@ this is enabled. A different proxy topology needs a matching trust policy.
 
 Run **one backend process/task**, with no overlapping deployments or PM2
 clustering. MongoDB's unique slot `_id` prevents concurrent reservations from
-exceeding five, but the simulation itself still lives in one process. Restart
+exceeding 20 per IP, but the simulation itself still lives in one process. Restart
 recovery marks interrupted planner missions FAILED, grounds their drones, and
 releases slots before listening. It does not resume flights. Use stop-before-start
 deployments for now; this entails brief downtime.
@@ -82,7 +82,7 @@ Run `npm test` in `backend` using a Node version supporting module mocks
 (Node 24 recommended), and `npm run build` in `frontend`.
 Backend tests use an in-memory Mongo-like double and mocked dependencies;
 they do not connect to your Atlas database. They cover concurrent quota claims,
-25 independent dispatches, duplicate names, lifecycle cleanup, ownership,
+100 independent dispatches, duplicate names, lifecycle cleanup, ownership,
 restart recovery, timer failures, cancellation while charging and 100 flights
 sharing a delayed or failed congestion request.
 

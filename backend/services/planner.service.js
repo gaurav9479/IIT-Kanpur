@@ -1,3 +1,5 @@
+import altitudeManager from "./altitudeManager.js";
+import { MAX_PAYLOAD_KG } from "../config/planner.config.js";
 import PlannerSlot from "../models/PlannerSlot.model.js";
 import Drone from "../models/Drone.model.js";
 import Mission from "../models/Mission.model.js";
@@ -23,7 +25,8 @@ export async function dispatchPlannerMission(ownerKey, input) {
     drone = await Drone.create({
       droneId: reservation.droneId, plannerName: reservation.plannerName,
       displayName: `${reservation.plannerName} · Drone ${reservation.slot}`,
-      payloadCapacity: 5, batteryLevel: 100, status: "idle",
+      operatingAltitude: altitudeManager.assignPlannerLayer(reservation.droneId), altitude: 0,
+      payloadCapacity: MAX_PAYLOAD_KG, batteryLevel: 100, status: "idle",
       location: { lat: 26.5140, lng: 80.2318 },
     });
     const mission = await missionService.createMission(order._id, { drone });
@@ -33,6 +36,7 @@ export async function dispatchPlannerMission(ownerKey, input) {
       plannerName: drone.plannerName, displayName: drone.displayName };
   } catch (error) {
     await drone3DService.stopDrone3D(reservation.droneId);
+    altitudeManager.releaseLayer(reservation.droneId);
     collisionService.releaseDroneQueues(reservation.droneId);
     // Keep the slot occupied if cleanup fails; never allow an unaccounted flight.
     if (drone) {
@@ -68,6 +72,7 @@ export async function cancelPlannerMission(ownerKey, droneId) {
 export async function finishPlannerMission(droneId, status = "COMPLETED") {
   const drone = await Drone.findOne({ droneId });
   if (!drone) return;
+  altitudeManager.releaseLayer(droneId);
   const transitioned = await Mission.findOneAndUpdate(
     { drone: drone._id, status: { $in: ["SCHEDULED", "IN_PROGRESS"] } }, { status }, { returnDocument: "after" },
   );
@@ -76,7 +81,7 @@ export async function finishPlannerMission(droneId, status = "COMPLETED") {
   const finalStatus = mission?.status || status;
   if (mission) await Order.updateOne({ _id: mission.order }, { status: finalStatus === "COMPLETED" ? "delivered" : "failed" });
   const updatedDrone = await Drone.findByIdAndUpdate(drone._id,
-    { status: finalStatus === "COMPLETED" ? "idle" : "grounded" }, { returnDocument: "after" });
+    { status: finalStatus === "COMPLETED" ? "idle" : "grounded", altitude: 0 }, { returnDocument: "after" });
   const reservation = await PlannerSlot.findOne({ droneId });
   if (reservation) await plannerQuota.release(reservation);
   io.emit("drone_updated", updatedDrone);

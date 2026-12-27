@@ -36,13 +36,17 @@ beforeEach(() => {
   flights.clear(); emitted.length = 0; routeFailure = false; startupFailure = false;
 });
 
-test("full dispatch creates 25 independent shared flights for five IP keys", async () => {
-  const results = await Promise.all(Array.from({ length: 25 }, (_, i) => dispatchPlannerMission(`ip-${Math.floor(i / 5)}`, input)));
-  assert.equal(drones.rows.size, 25);
-  assert.equal(flights.size, 25);
-  assert.equal(new Set(results.map(m => m.missionId)).size, 25);
-  assert.equal(new Set(results.map(m => m.droneId)).size, 25);
-  assert.equal(emitted.filter(([event]) => event === "drone_updated").length, 25);
+test("full dispatch creates 100 independent shared flights for five IP keys", async () => {
+  const results = await Promise.all(Array.from({ length: 100 }, (_, i) => dispatchPlannerMission(`ip-${Math.floor(i / 20)}`, input)));
+  assert.equal(drones.rows.size, 100);
+  assert.equal(flights.size, 100);
+  const heights = [...drones.rows.values()].map(d => d.operatingAltitude);
+  for (const altitude of [80, 130, 180, 230, 280]) {
+    assert.equal(heights.filter(h => h === altitude).length, 20);
+  }
+  assert.equal(new Set(results.map(m => m.missionId)).size, 100);
+  assert.equal(new Set(results.map(m => m.droneId)).size, 100);
+  assert.equal(emitted.filter(([event]) => event === "drone_updated").length, 100);
   await assert.rejects(dispatchPlannerMission("ip-0", { ...input, plannerName: "Another" }), { statusCode: 429 });
 });
 
