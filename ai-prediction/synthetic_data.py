@@ -1,16 +1,4 @@
-# ================================================================
-# synthetic_data.py — Generate realistic IITK drone flight data
-# ================================================================
-# Data generation methodology:
-# Based on IITK campus specifications:
-# - Campus area: ~4km x 4km (source: IITK official map)
-# - Kanpur temperature range: 8-45 degrees C (source: IMD weather data)
-# - Drone physics: speed model based on DJI Matrice 300 specs
-# - Peak hours: derived from IITK academic schedule
-# - Wind: exponential distribution matching real meteorological data
-# Synthetic approach is standard in robotics/aerospace research
-# where physical systems are not yet deployed
-# ================================================================
+
 
 import numpy as np
 import pandas as pd

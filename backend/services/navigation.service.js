@@ -13,10 +13,7 @@ import altitudeManager from "./altitudeManager.js";
 import * as campusGraph from "../config/campusGraph.config.js";
 
 
-// ─────────────────────────────────────────────
-// TIME-SLOT OCCUPANCY TABLE
-// Key: "laneId_slotIndex" → [droneIds]
-// ─────────────────────────────────────────────
+
 const occupancyTable = {};
 
 function getSlotKey(laneId, slotIndex) {

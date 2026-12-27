@@ -4,11 +4,7 @@ class DistanceCalculator {
         this.EARTH_RADIUS_METERS = 6371000;
     }
 
-    /**
-     * Calculates distance between two drones in 3D space (meters)
-     * @param {Object} pos1 - { lat, lng, altitude }
-     * @param {Object} pos2 - { lat, lng, altitude }
-     */
+
     calculate3DDistance(pos1, pos2) {
         const horizontalDistance = this.calculate2DDistance(pos1, pos2);
         const verticalDistance = Math.abs((pos2.altitude || 0) - (pos1.altitude || 0));
