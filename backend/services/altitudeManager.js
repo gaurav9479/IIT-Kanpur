@@ -5,7 +5,7 @@
  * conflict detection and priority-based resolution.
  */
 
-import { ALTITUDE_LANES } from "../config/safety.config.js";
+import { ALTITUDE_LANES, VERTICAL_SEPARATION_M } from "../config/safety.config.js";
 import logger from "../utils/logger.js";
 import { io } from "../server.js";
 
@@ -25,7 +25,7 @@ export const ALTITUDE_LAYERS = [
 ];
 
 // Minimum vertical separation between drones in the same horizontal vicinity
-export const VERTICAL_SEPARATION_M = 50;
+export { VERTICAL_SEPARATION_M };
 
 // droneLayerMap: droneId → { layerId, altitude, assignedAt }
 const droneLayerMap = new Map();

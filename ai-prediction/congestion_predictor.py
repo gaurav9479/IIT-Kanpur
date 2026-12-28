@@ -38,10 +38,8 @@ def predict_congestion(
 
 
 def predict_congestion_batch(rows):
-    """Return one result per input row, in order, with one forest traversal."""
     if not rows:
         return []
-
     model = _load_model()
     features = pd.DataFrame(rows)
     features["is_peak_hour"] = features["hour"].isin(PEAK_HOURS).astype(int)

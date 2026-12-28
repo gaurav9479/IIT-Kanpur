@@ -167,6 +167,9 @@ export const TELEMETRY_TIMEOUT_MS = 30000;
 
 // ===== MEMBER 2 — Navigation & ATC Config =====
 
+export const HORIZONTAL_SEPARATION_M = 25;
+export const VERTICAL_SEPARATION_M = 50;
+
 export const ALTITUDE_LANES = [
     { id: "L1", altitude: 80,  direction: "NORTH_SOUTH" },
     { id: "L2", altitude: 130, direction: "EAST_WEST" },

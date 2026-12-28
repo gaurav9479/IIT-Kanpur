@@ -1,14 +1,12 @@
 import { io } from "../server.js";
-import { ALTITUDE_LANES } from "../config/safety.config.js";
+import { ALTITUDE_LANES, HORIZONTAL_SEPARATION_M, VERTICAL_SEPARATION_M } from "../config/safety.config.js";
 import { haversineDistance } from "../utils/trajectoryMath.js";
-import { VERTICAL_SEPARATION_M } from "./altitudeManager.js";
 
 // Keep live telemetry separate from the controls owned by the simulation timers.
 export const droneStateMap = new Map();
 export const flightControls = new Map();
 
 const HORIZON_S = 15;
-const HORIZONTAL_M = 25;
 
 function forecast(control, plan) {
   return Array.from({ length: HORIZON_S + 1 }, (_, t) => control.project(t, plan));
@@ -19,7 +17,7 @@ function conflict(a, b) {
     const p = a[t], q = b[t];
     if (!p || !q || Math.abs(p.alt - q.alt) >= VERTICAL_SEPARATION_M) continue;
     const distance = haversineDistance(p, q);
-    if (distance >= HORIZONTAL_M) continue;
+    if (distance >= HORIZONTAL_SEPARATION_M) continue;
     // A pad departure must be able to clear its queue. Holding an aircraft
     // that is already moving away can pin the whole queue in place.
     if (a[0] && b[0] && a[1] && b[1] && Math.abs(a[0].alt - b[0].alt) < VERTICAL_SEPARATION_M &&

@@ -7,7 +7,7 @@ import { io } from "../server.js";
 import Drone from "../models/Drone.model.js";
 import logger from "../utils/logger.js";
 import altitudeManager from "./altitudeManager.js";
-import { ALTITUDE_LANES } from "../config/safety.config.js";
+import { ALTITUDE_LANES, HORIZONTAL_SEPARATION_M, VERTICAL_SEPARATION_M } from "../config/safety.config.js";
 import aiService from "./ai.service.js";
 import safetyService from "./safety.service.js";
 import collisionService from "./collision.service.js";
@@ -290,9 +290,12 @@ async function startDrone3D(droneId, path3D, speedMps = DEFAULT_SPEED_MPS, onCom
     // the last gap. Always permit a separating move or vertical escape.
     if (!holding && proposed.alt > 0) {
       for (const [otherId, other] of droneStateMap) {
-        if (otherId === droneId || other.alt <= 0 || Math.abs(other.alt - proposed.alt) >= 10) continue;
+        if (otherId === droneId || other.alt <= 0) continue;
+        const verticalGap = Math.abs(other.alt - proposed.alt);
+        if (verticalGap >= VERTICAL_SEPARATION_M) continue;
         const gap = haversineM(proposed, other);
-        if (gap < 15 && gap < haversineM(pos, other)) {
+        if (gap < HORIZONTAL_SEPARATION_M &&
+            (gap < haversineM(pos, other) || verticalGap < Math.abs(other.alt - pos.alt))) {
           holding = true;
           break;
         }
@@ -337,7 +340,7 @@ async function startDrone3D(droneId, path3D, speedMps = DEFAULT_SPEED_MPS, onCom
       const other = otherMission.lastState;
       if (!other) continue;
       const d2 = safetyService.getDistance(state, other);
-      if (d2 < 50 && Math.abs(state.alt - other.alt) < 10 && shouldAlert(droneId, `PROX_${otherId}`)) {
+      if (d2 < 50 && Math.abs(state.alt - other.alt) < VERTICAL_SEPARATION_M && shouldAlert(droneId, `PROX_${otherId}`)) {
         io.emit("event_log", { message: `⚠️ PROXIMITY: ${droneId} ↔ ${otherId} (${d2.toFixed(0)}m)`, type: "warning" });
       }
     }

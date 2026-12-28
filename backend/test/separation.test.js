@@ -133,7 +133,7 @@ test("20 planner flights sharing pickup, drop and hub finish with no stuck queue
     await tick(t);
     if (i % 2 === 0) checkPredictiveCollision();
     const all=[...live.values()].filter(s=>s.alt > 0);
-    for (const a of all) for (const b of all) if(a.id<b.id && Math.abs(a.alt-b.alt)<10 && engine.haversineM(a,b)<10) {
+    for (const a of all) for (const b of all) if(a.id<b.id && Math.abs(a.alt-b.alt)<50 && engine.haversineM(a,b)<25) {
       overlaps++;
     }
   }
